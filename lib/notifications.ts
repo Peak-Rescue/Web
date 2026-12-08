@@ -483,6 +483,8 @@ export async function runMeetingReminders(admin: Admin): Promise<{ meetings: num
 // and nothing downstream breaks while they sit there, so a monthly mail about
 // them would be noise — somebody decides an order is coming and asks then.
 
+const KIT_GAP_KIND = 'kit_gap'
+
 /** The ask, naming only what that person has actually left blank. */
 function kitGapEmail(firstName: string, missingLabels: string[]): { subject: string; text: string } {
   return {
@@ -514,14 +516,33 @@ type KitGapRow = {
   role: string | null
 } & PersonalKit
 
-/** Who we would write to, and what each of them is missing. Reads only. */
-export async function findKitGaps(
-  admin: Admin
-): Promise<{ profileId: string; name: string; email: string; missing: string[] }[]> {
-  const { data } = await admin
-    .from('profiles')
-    .select(`id, first_name, last_name, email, role, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
-    .neq('role', 'student')
+export type KitGap = {
+  profileId: string
+  name: string
+  email: string
+  missing: string[]
+  /** When we last asked this person, from the ledger. Null = never. */
+  lastAskedAt: string | null
+}
+
+/** Who we would write to, what each is missing, and when we last asked them.
+    Reads only — the page calls this to decide what the button should say. */
+export async function findKitGaps(admin: Admin): Promise<KitGap[]> {
+  const [{ data }, { data: log }] = await Promise.all([
+    admin
+      .from('profiles')
+      .select(`id, first_name, last_name, email, role, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
+      .neq('role', 'student'),
+    admin.from('notification_log').select('dedupe_key, sent_at').eq('kind', KIT_GAP_KIND),
+  ])
+
+  // dedupe_key is `${profileId}:${month}`; keep the most recent per person.
+  const lastAsked = new Map<string, string>()
+  for (const row of (log ?? []) as { dedupe_key: string; sent_at: string }[]) {
+    const profileId = row.dedupe_key.split(':')[0]
+    const seen = lastAsked.get(profileId)
+    if (!seen || row.sent_at > seen) lastAsked.set(profileId, row.sent_at)
+  }
 
   return ((data ?? []) as unknown as KitGapRow[])
     .map((p) => ({
@@ -529,8 +550,21 @@ export async function findKitGaps(
       name: [p.first_name, p.last_name].filter(Boolean).join(' ').trim(),
       email: (p.email ?? '').trim(),
       missing: missingPersonalKit(p),
+      lastAskedAt: lastAsked.get(p.id) ?? null,
     }))
     .filter((p) => p.email && p.missing.length > 0)
+}
+
+/** The month key a send claims. One ask per person per month. */
+export function kitGapMonth(): string {
+  return todayISO().slice(0, 7)
+}
+
+/** Whoever would actually receive a send right now — everybody else in the
+    list was already asked this month and the claim would skip them. A button
+    that says "17" and mails nobody is worse than no button. */
+export function kitGapsDueNow(gaps: KitGap[], month = kitGapMonth()): KitGap[] {
+  return gaps.filter((g) => !g.lastAskedAt?.startsWith(month))
 }
 
 /** Writes to everybody findKitGaps turns up. Claimed per person per month, so
@@ -540,11 +574,11 @@ export async function sendKitGapEmails(
   admin: Admin
 ): Promise<{ sent: number; skipped: number; failed: number }> {
   const people = await findKitGaps(admin)
-  const month = todayISO().slice(0, 7)
+  const month = kitGapMonth()
 
   let sent = 0, skipped = 0, failed = 0
   for (const person of people) {
-    if (!(await claim(admin, 'kit_gap', `${person.profileId}:${month}`))) {
+    if (!(await claim(admin, KIT_GAP_KIND, `${person.profileId}:${month}`))) {
       skipped++
       continue
     }

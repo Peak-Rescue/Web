@@ -8,7 +8,7 @@ import { adminSendInvite } from './[id]/actions'
 import AddInstructorButton from './AddInstructorButton'
 import KitGapButton from './KitGapButton'
 import { sendKitGapEmailsAction } from './actions'
-import { findKitGaps } from '@/lib/notifications'
+import { findKitGaps, kitGapsDueNow } from '@/lib/notifications'
 import { InviteButton } from './InviteButton'
 
 export default async function AdminInstructorsPage() {
@@ -31,6 +31,12 @@ export default async function AdminInstructorsPage() {
 
   // Only an admin can act on it, so only an admin pays for the read.
   const kitGaps = isAdmin ? await findKitGaps(admin) : []
+  const kitGapsDue = kitGapsDueNow(kitGaps)
+  const kitLastAsked = kitGaps
+    .map((g) => g.lastAskedAt)
+    .filter((d): d is string => Boolean(d))
+    .sort()
+    .at(-1) ?? null
 
   // Instructors table is the source of truth
   const { data: instructorRows } = await admin
@@ -104,7 +110,7 @@ export default async function AdminInstructorsPage() {
                 Edit discipline grid
               </Link>
             )}
-            {isAdmin && <KitGapButton count={kitGaps.length} send={sendKitGapEmailsAction} />}
+            {isAdmin && <KitGapButton count={kitGaps.length} dueNow={kitGapsDue.length} lastAskedAt={kitLastAsked} send={sendKitGapEmailsAction} />}
             {isAdmin && <AddInstructorButton />}
           </div>
         </div>
