@@ -25,6 +25,9 @@ export type KitGapPerson = {
 type Props = {
   /** Everybody with a blank size or address, exempt people already excluded. */
   count: number
+  /** Everybody on the list, asked this month or not. The panel shows all of
+      them, because writing somebody off is a thing you do between sends. */
+  all: KitGapPerson[]
   /** Of those, the ones not already asked this month — who a send reaches. */
   due: KitGapPerson[]
   /** Most recent ask across the group, ISO. Null = never asked. */
@@ -39,7 +42,7 @@ function askedOn(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-export default function KitGapButton({ count, due, lastAskedAt, preview, send, setExempt }: Props) {
+export default function KitGapButton({ count, all, due, lastAskedAt, preview, send, setExempt }: Props) {
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -78,15 +81,10 @@ export default function KitGapButton({ count, due, lastAskedAt, preview, send, s
 
   if (result) return <p className="text-xs text-zinc-400">{result}</p>
 
-  // Everybody already heard from us this month. Nothing to press until the
-  // month turns over, or somebody new turns up missing something.
-  if (due.length === 0) {
-    return (
-      <p className="text-xs text-zinc-500">
-        {`${count} missing sizes · ${asked ?? 'not asked yet'}`}
-      </p>
-    )
-  }
+  // Nobody is due — everybody on the list already heard from us this month.
+  // The line still opens the panel: seeing who is outstanding, and writing
+  // somebody off, are exactly what you want between sends.
+  const nothingDue = due.length === 0
 
   return (
     <>
@@ -94,13 +92,17 @@ export default function KitGapButton({ count, due, lastAskedAt, preview, send, s
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors"
+          className={nothingDue
+            ? 'text-xs text-zinc-500 hover:text-zinc-300 transition-colors'
+            : 'px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors'}
         >
-          {due.length === count
-            ? `Ask ${count} for sizes & address`
-            : `Ask ${due.length} more for sizes & address`}
+          {nothingDue
+            ? `${count} missing sizes · ${asked ?? 'not asked yet'}`
+            : due.length === count
+              ? `Ask ${count} for sizes & address`
+              : `Ask ${due.length} more for sizes & address`}
         </button>
-        {asked ? <span className="text-[11px] text-zinc-500">{`Last ${asked}`}</span> : null}
+        {asked && !nothingDue ? <span className="text-[11px] text-zinc-500">{`Last ${asked}`}</span> : null}
       </div>
 
       {open ? (
@@ -112,14 +114,19 @@ export default function KitGapButton({ count, due, lastAskedAt, preview, send, s
             className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-lg p-6 text-left"
             onClick={e => e.stopPropagation()}
           >
-            <h2 className="text-lg font-semibold mb-1">{`Ask ${due.length} for sizes & address`}</h2>
+            <h2 className="text-lg font-semibold mb-1">
+              {nothingDue
+                ? `${count} still missing sizes & address`
+                : `Ask ${due.length} for sizes & address`}
+            </h2>
             <p className="text-xs text-zinc-500 mb-4">
-              Each letter lists only that person&rsquo;s own blanks. Anyone already asked this
-              month is left out.
+              {nothingDue
+                ? 'Everybody here was already asked this month, so there is nothing to send until it turns over. Write anyone off who is never going to answer.'
+                : 'Each letter lists only that person\u2019s own blanks. Anyone already asked this month is left out.'}
             </p>
 
             <ul className="mb-5 divide-y divide-zinc-800 border border-zinc-800 rounded">
-              {due.map(p => (
+              {(nothingDue ? all : due).map(p => (
                 <li key={p.profileId} className="flex items-center justify-between gap-3 px-3 py-2">
                   <div className="min-w-0">
                     <p className="text-sm text-zinc-200 truncate">{p.name}</p>
@@ -140,7 +147,7 @@ export default function KitGapButton({ count, due, lastAskedAt, preview, send, s
               ))}
             </ul>
 
-            {preview ? (
+            {preview && !nothingDue ? (
               <div className="mb-5">
                 <p className="text-xs text-zinc-400 mb-1">
                   {`What ${due[0]?.name.split(' ')[0] ?? 'the first person'} receives:`}
@@ -159,16 +166,18 @@ export default function KitGapButton({ count, due, lastAskedAt, preview, send, s
                 disabled={pending}
                 className="text-xs text-zinc-500 hover:text-zinc-300 disabled:opacity-50 transition-colors"
               >
-                Cancel
+                {nothingDue ? 'Close' : 'Cancel'}
               </button>
-              <button
-                type="button"
-                onClick={fire}
-                disabled={pending}
-                className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
-              >
-                {pending ? 'Sending…' : `Send to ${due.length}`}
-              </button>
+              {nothingDue ? null : (
+                <button
+                  type="button"
+                  onClick={fire}
+                  disabled={pending}
+                  className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
+                >
+                  {pending ? 'Sending…' : `Send to ${due.length}`}
+                </button>
+              )}
             </div>
           </div>
         </div>

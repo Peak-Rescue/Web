@@ -119,6 +119,7 @@ export default async function AdminInstructorsPage() {
             )}
             {isAdmin && <KitGapButton
                 count={kitGaps.length}
+                all={kitGaps}
                 due={kitGapsDue}
                 lastAskedAt={kitLastAsked}
                 preview={kitPreview}
