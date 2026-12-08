@@ -13,6 +13,7 @@ import SaveButton from '@/components/SaveButton'
 import { upsertCert, deleteCert, addCertDocument, deleteCertDocument, updateProfile, updateInstructorProfile, updateCalendarInvites, updateCourseAlerts, updateStudentContact, setMySignInAddress } from './actions'
 import { workEmail } from '@/lib/contacts'
 import { signInAddresses } from '@/lib/sign-in-address'
+import { missingPersonalKit } from '@/lib/profile-sizes'
 import CourseAlertsForm from './CourseAlertsForm'
 import ScheduleSharePanel from './ScheduleSharePanel'
 import { signOut } from '@/app/actions'
@@ -26,7 +27,7 @@ export default async function InstructorPage() {
   const admin = createAdminClient()
 
   const [{ data: profile }, { data: instructor }, signInOptions] = await Promise.all([
-    admin.from('profiles').select('role, first_name, last_name, email, phone, emergency_name, emergency_relationship, emergency_phone').eq('id', user.id).single(),
+    admin.from('profiles').select('role, first_name, last_name, email, phone, emergency_name, emergency_relationship, emergency_phone, home_address, size_shirt, size_pants, size_gloves, size_hat, size_shoes, size_harness').eq('id', user.id).single(),
     admin.from('instructors').select('id, name, email, bio, avatar, avatar_position, avatar_scale, calendar_invites, schedule_token, show_email, show_phone, course_alert_muted_disciplines, course_alert_muted_sectors, instructor_capabilities(category, role)').eq('profile_id', user.id).maybeSingle(),
     signInAddresses(admin, user.id),
   ])
@@ -48,6 +49,9 @@ export default async function InstructorPage() {
       instructor_cert_documents: await signCertDocs(admin, c.instructor_cert_documents ?? []),
     }))
   )
+
+  const missing = missingPersonalKit(profile ?? {})
+  const missingList = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(missing)
 
   const capabilities = (instructor.instructor_capabilities ?? []) as { category: string; role: string }[]
 
@@ -103,6 +107,16 @@ export default async function InstructorPage() {
           <SignInAddressPicker options={signInOptions} onChoose={setMySignInAddress} />
         </section>
 
+        {/* What we still need from them. The ask names the blanks rather than
+            saying "your profile is incomplete": the whole point is that they
+            can answer it in the box a line below without hunting for which. */}
+        {missing.length > 0 ? (
+          <div className="mb-6 rounded-lg border border-amber-700/50 bg-amber-950/30 px-4 py-3 text-sm text-amber-200">
+            We still need your {missingList} — we order kit and mail things out from
+            what is here. Fill in whatever you can below; blanks are fine.
+          </div>
+        ) : null}
+
         {/* Contact info */}
         <section className="mb-10">
           <h2 className="text-lg font-semibold mb-4 inline-flex items-center gap-1.5">
@@ -115,6 +129,8 @@ export default async function InstructorPage() {
             initialEmergencyName={profile?.emergency_name ?? null}
             initialEmergencyRelationship={profile?.emergency_relationship ?? null}
             initialEmergencyPhone={profile?.emergency_phone ?? null}
+            initialHomeAddress={profile?.home_address ?? null}
+            initialSizes={profile ?? {}}
             onUpdateProfile={updateProfile}
           />
         </section>

@@ -12,6 +12,7 @@ import { type CapabilityCategory, type CapabilityRole } from '@/lib/capabilities
 import { certDocPath, CERT_BUCKET } from '@/lib/cert-docs'
 import { normalizePhone } from '@/lib/phone'
 import { normalizeEmail } from '@/lib/email'
+import type { ProfileFormValues } from '@/lib/profile-sizes'
 
 async function requireAdmin() {
   const supabase = await createClient()
@@ -170,13 +171,8 @@ export async function adminDeleteCertDocument(profileId: string, docId: string) 
 
 export async function adminUpdateProfile(profileId: string, {
   email, phone, emergency_name, emergency_relationship, emergency_phone,
-}: {
-  email: string
-  phone: string
-  emergency_name: string
-  emergency_relationship: string
-  emergency_phone: string
-}) {
+  home_address, size_shirt, size_pants, size_gloves, size_hat, size_shoes, size_harness,
+}: ProfileFormValues) {
   await requireAdmin()
 
   const { error } = await createAdminClient()
@@ -187,6 +183,13 @@ export async function adminUpdateProfile(profileId: string, {
       emergency_name: emergency_name || null,
       emergency_relationship: emergency_relationship || null,
       emergency_phone: emergency_phone ? normalizePhone(emergency_phone) : null,
+      home_address: home_address.trim() || null,
+      size_shirt:   size_shirt.trim()   || null,
+      size_pants:   size_pants.trim()   || null,
+      size_gloves:  size_gloves.trim()  || null,
+      size_hat:     size_hat.trim()     || null,
+      size_shoes:   size_shoes.trim()   || null,
+      size_harness: size_harness.trim() || null,
     })
     .eq('id', profileId)
 

@@ -9,6 +9,7 @@ import { normalizePhone } from '@/lib/phone'
 import { setSignInAddress } from '@/lib/sign-in-address'
 import { type ActionRefusal } from '@/lib/action-result'
 import { CAPABILITY_ORDER } from '@/lib/capabilities'
+import type { ProfileFormValues } from '@/lib/profile-sizes'
 
 // The sectors an alert can be filtered by — courseSector() only ever answers
 // one of these two.
@@ -127,13 +128,8 @@ export async function deleteCertDocument(docId: string) {
 
 export async function updateProfile({
   email, phone, emergency_name, emergency_relationship, emergency_phone,
-}: {
-  email: string
-  phone: string
-  emergency_name: string
-  emergency_relationship: string
-  emergency_phone: string
-}) {
+  home_address, size_shirt, size_pants, size_gloves, size_hat, size_shoes, size_harness,
+}: ProfileFormValues) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
@@ -146,6 +142,13 @@ export async function updateProfile({
       emergency_name: emergency_name || null,
       emergency_relationship: emergency_relationship || null,
       emergency_phone: emergency_phone ? normalizePhone(emergency_phone) : null,
+      home_address: home_address.trim() || null,
+      size_shirt:   size_shirt.trim()   || null,
+      size_pants:   size_pants.trim()   || null,
+      size_gloves:  size_gloves.trim()  || null,
+      size_hat:     size_hat.trim()     || null,
+      size_shoes:   size_shoes.trim()   || null,
+      size_harness: size_harness.trim() || null,
     })
     .eq('id', user.id)
 

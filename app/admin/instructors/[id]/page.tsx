@@ -66,7 +66,7 @@ export default async function AdminInstructorDetailPage({ params }: { params: Pr
   const profile = instructor.profile_id
     ? (await admin
         .from('profiles')
-        .select('id, first_name, last_name, email, phone, role, emergency_name, emergency_relationship, emergency_phone, is_exempt, expense_report_to')
+        .select('id, first_name, last_name, email, phone, role, emergency_name, emergency_relationship, emergency_phone, is_exempt, expense_report_to, home_address, size_shirt, size_pants, size_gloves, size_hat, size_shoes, size_harness')
         .eq('id', instructor.profile_id)
         .single()).data
     : null
@@ -279,6 +279,8 @@ export default async function AdminInstructorDetailPage({ params }: { params: Pr
                 initialEmergencyName={profile.emergency_name ?? null}
                 initialEmergencyRelationship={profile.emergency_relationship ?? null}
                 initialEmergencyPhone={profile.emergency_phone ?? null}
+                initialHomeAddress={profile.home_address ?? null}
+                initialSizes={profile}
                 onUpdateProfile={adminUpdateProfile.bind(null, profile.id)}
               />
             </section>
