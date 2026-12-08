@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendKitGapEmails } from '@/lib/notifications'
@@ -25,4 +26,21 @@ async function requireAdmin() {
 export async function sendKitGapEmailsAction(): Promise<{ sent: number; skipped: number; failed: number }> {
   await requireAdmin()
   return sendKitGapEmails(createAdminClient())
+}
+
+/** Stops asking somebody for their sizes — "they don't get the swag", written
+    down. Takes them out of the count and the send, which is what lets the
+    button retire instead of sitting on the page forever waiting on one
+    holdout. Their blanks stay blank and their own profile still takes an
+    answer whenever they get round to it. */
+export async function setKitExemptAction(profileId: string, exempt: boolean): Promise<void> {
+  await requireAdmin()
+
+  const { error } = await createAdminClient()
+    .from('profiles')
+    .update({ kit_exempt: exempt })
+    .eq('id', profileId)
+
+  if (error) throw new Error(error.message)
+  revalidatePath('/admin/instructors')
 }

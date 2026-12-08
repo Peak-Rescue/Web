@@ -7,8 +7,8 @@ import { InstructorTable } from './InstructorTable'
 import { adminSendInvite } from './[id]/actions'
 import AddInstructorButton from './AddInstructorButton'
 import KitGapButton from './KitGapButton'
-import { sendKitGapEmailsAction } from './actions'
-import { findKitGaps, kitGapsDueNow } from '@/lib/notifications'
+import { sendKitGapEmailsAction, setKitExemptAction } from './actions'
+import { findKitGaps, kitGapsDueNow, kitGapEmail } from '@/lib/notifications'
 import { InviteButton } from './InviteButton'
 
 export default async function AdminInstructorsPage() {
@@ -37,6 +37,13 @@ export default async function AdminInstructorsPage() {
     .filter((d): d is string => Boolean(d))
     .sort()
     .at(-1) ?? null
+
+  // The letter the first person on the list would get, built by the same
+  // function that sends it, so the panel cannot show one thing and send
+  // another.
+  const kitPreview = kitGapsDue[0]
+    ? kitGapEmail(kitGapsDue[0].name.split(' ')[0] || 'Hi', kitGapsDue[0].missing)
+    : null
 
   // Instructors table is the source of truth
   const { data: instructorRows } = await admin
@@ -110,7 +117,14 @@ export default async function AdminInstructorsPage() {
                 Edit discipline grid
               </Link>
             )}
-            {isAdmin && <KitGapButton count={kitGaps.length} dueNow={kitGapsDue.length} lastAskedAt={kitLastAsked} send={sendKitGapEmailsAction} />}
+            {isAdmin && <KitGapButton
+                count={kitGaps.length}
+                due={kitGapsDue}
+                lastAskedAt={kitLastAsked}
+                preview={kitPreview}
+                send={sendKitGapEmailsAction}
+                setExempt={setKitExemptAction}
+              />}
             {isAdmin && <AddInstructorButton />}
           </div>
         </div>

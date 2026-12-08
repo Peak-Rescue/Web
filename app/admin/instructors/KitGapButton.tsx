@@ -1,40 +1,46 @@
-// "17 people have no sizes on file" — and the button that writes to them.
+// The ask for sizes and a mailing address: who is missing them, what we would
+// write, and the two ways this ends.
 //
-// Three things it has to answer, because the next admin along has none of the
-// context the last one had:
+// It is built to retire. Everybody fills theirs in, the count reaches zero and
+// the button leaves the page — that is the good ending, and it is why there is
+// no permanent "email the crew" tool here. The other ending is a holdout who
+// never answers, who would otherwise keep a button on screen forever; "Don't
+// ask" is that decision written down, and takes them out of the count too.
 //
-//   1. how many are missing something
-//   2. when we last asked
-//   3. how many of them a click would actually reach right now
-//
-// (3) is the one worth the code. A send claims each person for the month, so
-// an ask that went out this morning means this afternoon's click mails nobody
-// — and a button reading "Ask 17" that quietly sends zero is worse than no
-// button at all. When nobody is due, there is nothing to press: the line just
-// says what we know and when we asked.
-//
-// The send itself still takes two presses, because it reaches every one of
-// those inboxes at once and there is no unsending it.
+// Opening the panel is the first press and sending is the second, so the list
+// of names and the letter itself are what sits between the click and seventeen
+// inboxes, rather than a count and a promise.
 'use client'
 
 import { useState, useTransition } from 'react'
 
-type Props = {
-  /** Everybody with a blank size or address. */
-  count: number
-  /** Of those, the ones not already asked this month. */
-  dueNow: number
-  /** Most recent ask across the whole group, ISO. Null = never asked. */
+export type KitGapPerson = {
+  profileId: string
+  name: string
+  email: string
+  missing: string[]
   lastAskedAt: string | null
+}
+
+type Props = {
+  /** Everybody with a blank size or address, exempt people already excluded. */
+  count: number
+  /** Of those, the ones not already asked this month — who a send reaches. */
+  due: KitGapPerson[]
+  /** Most recent ask across the group, ISO. Null = never asked. */
+  lastAskedAt: string | null
+  /** The letter as the first person on the list would receive it. */
+  preview: { subject: string; text: string } | null
   send: () => Promise<{ sent: number; skipped: number; failed: number }>
+  setExempt: (profileId: string, exempt: boolean) => Promise<void>
 }
 
 function askedOn(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-export default function KitGapButton({ count, dueNow, lastAskedAt, send }: Props) {
-  const [armed, setArmed] = useState(false)
+export default function KitGapButton({ count, due, lastAskedAt, preview, send, setExempt }: Props) {
+  const [open, setOpen] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -56,15 +62,25 @@ export default function KitGapButton({ count, dueNow, lastAskedAt, send }: Props
       } catch (e) {
         setResult(e instanceof Error ? e.message : 'Send failed')
       }
-      setArmed(false)
+      setOpen(false)
+    })
+  }
+
+  function dropFromList(profileId: string) {
+    startTransition(async () => {
+      try {
+        await setExempt(profileId, true)
+      } catch (e) {
+        setResult(e instanceof Error ? e.message : 'Could not update')
+      }
     })
   }
 
   if (result) return <p className="text-xs text-zinc-400">{result}</p>
 
   // Everybody already heard from us this month. Nothing to press until the
-  // month turns over or somebody new turns up missing something.
-  if (dueNow === 0) {
+  // month turns over, or somebody new turns up missing something.
+  if (due.length === 0) {
     return (
       <p className="text-xs text-zinc-500">
         {`${count} missing sizes · ${asked ?? 'not asked yet'}`}
@@ -72,41 +88,91 @@ export default function KitGapButton({ count, dueNow, lastAskedAt, send }: Props
     )
   }
 
-  if (armed) {
-    return (
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-amber-300">{`Email ${dueNow}?`}</span>
-        <button
-          type="button"
-          onClick={fire}
-          disabled={pending}
-          className="px-3 py-1.5 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-xs font-medium transition-colors"
-        >
-          {pending ? 'Sending…' : 'Yes, send'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setArmed(false)}
-          className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
-        >
-          Cancel
-        </button>
-      </div>
-    )
-  }
-
   return (
-    <div className="flex flex-col items-end gap-0.5">
-      <button
-        type="button"
-        onClick={() => setArmed(true)}
-        className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors"
-      >
-        {dueNow === count
-          ? `Ask ${count} for sizes & address`
-          : `Ask ${dueNow} more for sizes & address`}
-      </button>
-      {asked ? <span className="text-[11px] text-zinc-500">{`Last ${asked}`}</span> : null}
-    </div>
+    <>
+      <div className="flex flex-col items-end gap-0.5">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors"
+        >
+          {due.length === count
+            ? `Ask ${count} for sizes & address`
+            : `Ask ${due.length} more for sizes & address`}
+        </button>
+        {asked ? <span className="text-[11px] text-zinc-500">{`Last ${asked}`}</span> : null}
+      </div>
+
+      {open ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => !pending && setOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-lg p-6 text-left"
+            onClick={e => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-semibold mb-1">{`Ask ${due.length} for sizes & address`}</h2>
+            <p className="text-xs text-zinc-500 mb-4">
+              Each letter lists only that person&rsquo;s own blanks. Anyone already asked this
+              month is left out.
+            </p>
+
+            <ul className="mb-5 divide-y divide-zinc-800 border border-zinc-800 rounded">
+              {due.map(p => (
+                <li key={p.profileId} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm text-zinc-200 truncate">{p.name}</p>
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {`${p.email} · missing ${p.missing.length} of 7`}
+                      {p.lastAskedAt ? ` · last ${askedOn(p.lastAskedAt)}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dropFromList(p.profileId)}
+                    disabled={pending}
+                    className="shrink-0 text-[11px] text-zinc-500 hover:text-red-400 disabled:opacity-50 transition-colors"
+                  >
+                    Don&rsquo;t ask
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {preview ? (
+              <div className="mb-5">
+                <p className="text-xs text-zinc-400 mb-1">
+                  {`What ${due[0]?.name.split(' ')[0] ?? 'the first person'} receives:`}
+                </p>
+                <p className="text-xs text-zinc-300 mb-2">{`Subject: ${preview.subject}`}</p>
+                <pre className="text-[11px] leading-relaxed text-zinc-400 bg-zinc-950 border border-zinc-800 rounded p-3 whitespace-pre-wrap">
+                  {preview.text}
+                </pre>
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                disabled={pending}
+                className="text-xs text-zinc-500 hover:text-zinc-300 disabled:opacity-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={fire}
+                disabled={pending}
+                className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
+              >
+                {pending ? 'Sending…' : `Send to ${due.length}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }

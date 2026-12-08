@@ -486,7 +486,7 @@ export async function runMeetingReminders(admin: Admin): Promise<{ meetings: num
 const KIT_GAP_KIND = 'kit_gap'
 
 /** The ask, naming only what that person has actually left blank. */
-function kitGapEmail(firstName: string, missingLabels: string[]): { subject: string; text: string } {
+export function kitGapEmail(firstName: string, missingLabels: string[]): { subject: string; text: string } {
   return {
     subject: 'Action needed: your sizes and mailing address in the portal',
     text: [
@@ -514,6 +514,7 @@ type KitGapRow = {
   last_name: string | null
   email: string | null
   role: string | null
+  kit_exempt: boolean | null
 } & PersonalKit
 
 export type KitGap = {
@@ -531,8 +532,9 @@ export async function findKitGaps(admin: Admin): Promise<KitGap[]> {
   const [{ data }, { data: log }] = await Promise.all([
     admin
       .from('profiles')
-      .select(`id, first_name, last_name, email, role, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
-      .neq('role', 'student'),
+      .select(`id, first_name, last_name, email, role, kit_exempt, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
+      .neq('role', 'student')
+      .eq('kit_exempt', false),
     admin.from('notification_log').select('dedupe_key, sent_at').eq('kind', KIT_GAP_KIND),
   ])
 
