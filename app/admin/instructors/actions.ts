@@ -23,7 +23,7 @@ async function requireAdmin() {
     this writes to the whole crew at once, and the dedupe claim inside
     sendKitGapEmails is a backstop against a double-click, not a licence to
     hand the button to everyone. */
-export async function sendKitGapEmailsAction(): Promise<{ sent: number; skipped: number; failed: number }> {
+export async function sendKitGapEmailsAction(): Promise<{ sent: number; failed: number }> {
   await requireAdmin()
   return sendKitGapEmails(createAdminClient())
 }

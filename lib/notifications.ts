@@ -560,18 +560,6 @@ export async function findKitGaps(admin: Admin): Promise<KitGap[]> {
     .filter((p) => p.email && p.missing.length > 0)
 }
 
-/** The month key a send claims. One ask per person per month. */
-export function kitGapMonth(): string {
-  return todayISO().slice(0, 7)
-}
-
-/** Whoever would actually receive a send right now — everybody else in the
-    list was already asked this month and the claim would skip them. A button
-    that says "17" and mails nobody is worse than no button. */
-export function kitGapsDueNow(gaps: KitGap[], month = kitGapMonth()): KitGap[] {
-  return gaps.filter((g) => !g.exempt && !g.lastAskedAt?.startsWith(month))
-}
-
 /** The ones we have stopped asking. Kept in front of whoever opens the panel
     so writing somebody off is a decision with a way back, not a trapdoor. */
 export function kitGapsExempt(gaps: KitGap[]): KitGap[] {
@@ -583,25 +571,36 @@ export function kitGapsAsked(gaps: KitGap[]): KitGap[] {
   return gaps.filter((g) => !g.exempt)
 }
 
-/** Writes to everybody findKitGaps turns up. Claimed per person per month, so
-    a double-click — or a second admin an hour later — cannot mail anyone
-    twice, while next month's ask still goes through. */
+/** Writes to everybody on the list, every time it is called.
+ *
+ *  There is deliberately no cooling-off period. A fixed one is a guess about
+ *  a question only the person clicking can answer — an order going in next
+ *  week is worth a second ask on Thursday, and nothing else is worth one for
+ *  months. What stops an accidental re-send is the panel showing when each
+ *  person was last asked, in front of the button, rather than the app
+ *  refusing and leaving somebody to wonder why nothing happened.
+ *
+ *  Every send is logged, so "when did we last ask" always has an answer. */
 export async function sendKitGapEmails(
   admin: Admin
-): Promise<{ sent: number; skipped: number; failed: number }> {
+): Promise<{ sent: number; failed: number }> {
   const people = kitGapsAsked(await findKitGaps(admin))
-  const month = kitGapMonth()
 
-  let sent = 0, skipped = 0, failed = 0
+  let sent = 0, failed = 0
   for (const person of people) {
-    if (!(await claim(admin, KIT_GAP_KIND, `${person.profileId}:${month}`))) {
-      skipped++
-      continue
-    }
     const firstName = person.name.split(' ')[0] || 'Hi'
     const { subject, text } = kitGapEmail(firstName, person.missing)
-    if (await sendEmail(person.email, subject, text)) sent++
-    else failed++
+    if (await sendEmail(person.email, subject, text)) {
+      sent++
+      // History, not a lock: a unique key per send, so the ledger keeps every
+      // ask rather than collapsing them into one row per period.
+      await admin.from('notification_log').insert({
+        kind: KIT_GAP_KIND,
+        dedupe_key: `${person.profileId}:${new Date().toISOString()}`,
+      })
+    } else {
+      failed++
+    }
   }
-  return { sent, skipped, failed }
+  return { sent, failed }
 }
