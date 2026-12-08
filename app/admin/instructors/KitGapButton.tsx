@@ -43,7 +43,7 @@ export default function KitGapButton({ count, send }: Props) {
         <p className="text-xs text-zinc-400">{result}</p>
       ) : armed ? (
         <div className="flex items-center gap-2">
-          <span className="text-xs text-amber-300">Email all {count}?</span>
+          <span className="text-xs text-amber-300">{`Email all ${count}?`}</span>
           <button
             type="button"
             onClick={fire}
@@ -66,7 +66,7 @@ export default function KitGapButton({ count, send }: Props) {
           onClick={() => setArmed(true)}
           className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors"
         >
-          Ask {count} for sizes &amp; address
+          {`Ask ${count} for sizes & address`}
         </button>
       )}
     </div>
