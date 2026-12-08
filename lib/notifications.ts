@@ -524,6 +524,9 @@ export type KitGap = {
   missing: string[]
   /** When we last asked this person, from the ledger. Null = never. */
   lastAskedAt: string | null
+  /** We have stopped asking them. Still listed, so the decision can be undone
+      in the same place it was made. */
+  exempt: boolean
 }
 
 /** Who we would write to, what each is missing, and when we last asked them.
@@ -533,8 +536,7 @@ export async function findKitGaps(admin: Admin): Promise<KitGap[]> {
     admin
       .from('profiles')
       .select(`id, first_name, last_name, email, role, kit_exempt, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
-      .neq('role', 'student')
-      .eq('kit_exempt', false),
+      .neq('role', 'student'),
     admin.from('notification_log').select('dedupe_key, sent_at').eq('kind', KIT_GAP_KIND),
   ])
 
@@ -553,6 +555,7 @@ export async function findKitGaps(admin: Admin): Promise<KitGap[]> {
       email: (p.email ?? '').trim(),
       missing: missingPersonalKit(p),
       lastAskedAt: lastAsked.get(p.id) ?? null,
+      exempt: Boolean(p.kit_exempt),
     }))
     .filter((p) => p.email && p.missing.length > 0)
 }
@@ -566,7 +569,18 @@ export function kitGapMonth(): string {
     list was already asked this month and the claim would skip them. A button
     that says "17" and mails nobody is worse than no button. */
 export function kitGapsDueNow(gaps: KitGap[], month = kitGapMonth()): KitGap[] {
-  return gaps.filter((g) => !g.lastAskedAt?.startsWith(month))
+  return gaps.filter((g) => !g.exempt && !g.lastAskedAt?.startsWith(month))
+}
+
+/** The ones we have stopped asking. Kept in front of whoever opens the panel
+    so writing somebody off is a decision with a way back, not a trapdoor. */
+export function kitGapsExempt(gaps: KitGap[]): KitGap[] {
+  return gaps.filter((g) => g.exempt)
+}
+
+/** Still owed, and still being asked for. */
+export function kitGapsAsked(gaps: KitGap[]): KitGap[] {
+  return gaps.filter((g) => !g.exempt)
 }
 
 /** Writes to everybody findKitGaps turns up. Claimed per person per month, so
@@ -575,7 +589,7 @@ export function kitGapsDueNow(gaps: KitGap[], month = kitGapMonth()): KitGap[] {
 export async function sendKitGapEmails(
   admin: Admin
 ): Promise<{ sent: number; skipped: number; failed: number }> {
-  const people = await findKitGaps(admin)
+  const people = kitGapsAsked(await findKitGaps(admin))
   const month = kitGapMonth()
 
   let sent = 0, skipped = 0, failed = 0

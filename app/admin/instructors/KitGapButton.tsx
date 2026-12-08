@@ -25,9 +25,12 @@ export type KitGapPerson = {
 type Props = {
   /** Everybody with a blank size or address, exempt people already excluded. */
   count: number
-  /** Everybody on the list, asked this month or not. The panel shows all of
-      them, because writing somebody off is a thing you do between sends. */
+  /** Everybody still being asked, this month's sends included. The panel
+      shows all of them, because writing somebody off is a thing you do
+      between sends. */
   all: KitGapPerson[]
+  /** The ones we have stopped asking — listed so it can be undone here. */
+  exempt: KitGapPerson[]
   /** Of those, the ones not already asked this month — who a send reaches. */
   due: KitGapPerson[]
   /** Most recent ask across the group, ISO. Null = never asked. */
@@ -42,12 +45,15 @@ function askedOn(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-export default function KitGapButton({ count, all, due, lastAskedAt, preview, send, setExempt }: Props) {
+export default function KitGapButton({ count, all, exempt, due, lastAskedAt, preview, send, setExempt }: Props) {
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
-  if (count === 0) return null
+  // Gone for good only when there is nothing left to chase and nobody being
+  // skipped. While somebody is written off the line stays, because that is the
+  // only way back from the decision.
+  if (count === 0 && exempt.length === 0) return null
 
   const asked = lastAskedAt ? `asked ${askedOn(lastAskedAt)}` : null
 
@@ -69,10 +75,10 @@ export default function KitGapButton({ count, all, due, lastAskedAt, preview, se
     })
   }
 
-  function dropFromList(profileId: string) {
+  function setAsking(profileId: string, asking: boolean) {
     startTransition(async () => {
       try {
-        await setExempt(profileId, true)
+        await setExempt(profileId, !asking)
       } catch (e) {
         setResult(e instanceof Error ? e.message : 'Could not update')
       }
@@ -96,7 +102,9 @@ export default function KitGapButton({ count, all, due, lastAskedAt, preview, se
             ? 'text-xs text-zinc-500 hover:text-zinc-300 transition-colors'
             : 'px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors'}
         >
-          {nothingDue
+          {count === 0
+            ? `${exempt.length} not asked for sizes`
+            : nothingDue
             ? `${count} missing sizes · ${asked ?? 'not asked yet'}`
             : due.length === count
               ? `Ask ${count} for sizes & address`
@@ -115,16 +123,21 @@ export default function KitGapButton({ count, all, due, lastAskedAt, preview, se
             onClick={e => e.stopPropagation()}
           >
             <h2 className="text-lg font-semibold mb-1">
-              {nothingDue
+              {count === 0
+                ? 'Sizes & address'
+                : nothingDue
                 ? `${count} still missing sizes & address`
                 : `Ask ${due.length} for sizes & address`}
             </h2>
             <p className="text-xs text-zinc-500 mb-4">
-              {nothingDue
+              {count === 0
+                ? 'Everybody we are asking has filled theirs in.'
+                : nothingDue
                 ? 'Everybody here was already asked this month, so there is nothing to send until it turns over. Write anyone off who is never going to answer.'
                 : 'Each letter lists only that person\u2019s own blanks. Anyone already asked this month is left out.'}
             </p>
 
+            {count > 0 ? (
             <ul className="mb-5 divide-y divide-zinc-800 border border-zinc-800 rounded">
               {(nothingDue ? all : due).map(p => (
                 <li key={p.profileId} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -137,7 +150,7 @@ export default function KitGapButton({ count, all, due, lastAskedAt, preview, se
                   </div>
                   <button
                     type="button"
-                    onClick={() => dropFromList(p.profileId)}
+                    onClick={() => setAsking(p.profileId, false)}
                     disabled={pending}
                     className="shrink-0 text-[11px] text-zinc-500 hover:text-red-400 disabled:opacity-50 transition-colors"
                   >
@@ -146,6 +159,33 @@ export default function KitGapButton({ count, all, due, lastAskedAt, preview, se
                 </li>
               ))}
             </ul>
+            ) : null}
+
+            {exempt.length > 0 ? (
+              <div className="mb-5">
+                <p className="text-xs text-zinc-500 mb-1">{`Not asking (${exempt.length})`}</p>
+                <ul className="divide-y divide-zinc-800 border border-zinc-800 rounded">
+                  {exempt.map(p => (
+                    <li key={p.profileId} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-sm text-zinc-500 truncate">{p.name}</p>
+                        <p className="text-[11px] text-zinc-600 truncate">
+                          {`${p.email} · missing ${p.missing.length} of 7`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAsking(p.profileId, true)}
+                        disabled={pending}
+                        className="shrink-0 text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-50 transition-colors"
+                      >
+                        Ask again
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {preview && !nothingDue ? (
               <div className="mb-5">
