@@ -6,6 +6,9 @@ import { signCertDocs } from '@/lib/cert-docs'
 import { InstructorTable } from './InstructorTable'
 import { adminSendInvite } from './[id]/actions'
 import AddInstructorButton from './AddInstructorButton'
+import KitGapButton from './KitGapButton'
+import { sendKitGapEmailsAction } from './actions'
+import { findKitGaps } from '@/lib/notifications'
 import { InviteButton } from './InviteButton'
 
 export default async function AdminInstructorsPage() {
@@ -25,6 +28,9 @@ export default async function AdminInstructorsPage() {
   if (!['admin', 'instructor'].includes(callerProfile?.role ?? '')) redirect('/dashboard')
 
   const isAdmin = callerProfile?.role === 'admin'
+
+  // Only an admin can act on it, so only an admin pays for the read.
+  const kitGaps = isAdmin ? await findKitGaps(admin) : []
 
   // Instructors table is the source of truth
   const { data: instructorRows } = await admin
@@ -98,6 +104,7 @@ export default async function AdminInstructorsPage() {
                 Edit discipline grid
               </Link>
             )}
+            {isAdmin && <KitGapButton count={kitGaps.length} send={sendKitGapEmailsAction} />}
             {isAdmin && <AddInstructorButton />}
           </div>
         </div>

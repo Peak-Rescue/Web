@@ -17,7 +17,7 @@ export const SIZE_FIELDS = [
   {
     key: 'size_harness',
     label: 'Harness',
-    hint: 'Most of our harnesses are Petzl, sized 0, 1 or 2 rather than S/M/L. If yours is something else, say which.',
+    hint: 'Brands size harnesses differently — a letter, a number, or a waist measurement. Give it however yours is labelled, and say which harness if you know.',
   },
 ] as const
 

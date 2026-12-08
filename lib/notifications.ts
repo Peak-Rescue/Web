@@ -29,6 +29,11 @@ import { sendMail } from '@/lib/mailer'
 import { dayShift } from '@/lib/courses'
 import { weekStart } from '@/lib/pay'
 import { todayHere } from '@/lib/course-clock'
+import {
+  PERSONAL_KIT_COLUMNS,
+  missingPersonalKit,
+  type PersonalKit,
+} from '@/lib/profile-sizes'
 
 type Admin = ReturnType<typeof createAdminClient>
 
@@ -465,4 +470,88 @@ export async function runMeetingReminders(admin: Admin): Promise<{ meetings: num
     }
   }
   return { meetings: meetings.length, sent }
+}
+
+// ─── Sizes and mailing address ─────────────────────────────────────────────
+//
+// We order uniforms and kit for the crew and mail things out, and for most of
+// the staff the portal holds neither. The banner on /instructor only reaches
+// somebody who opens their profile, which is exactly the people who already
+// keep it current; this is the ask for everybody else.
+//
+// Sent on an admin's click rather than on a schedule. The gaps do not expire
+// and nothing downstream breaks while they sit there, so a monthly mail about
+// them would be noise — somebody decides an order is coming and asks then.
+
+/** The ask, naming only what that person has actually left blank. */
+function kitGapEmail(firstName: string, missingLabels: string[]): { subject: string; text: string } {
+  return {
+    subject: 'Action needed: your sizes and mailing address in the portal',
+    text: [
+      `${firstName}, we don't have your sizes or your mailing address on file.`,
+      '',
+      "We use them to order your uniform and kit, and to mail things out to you, so if you'd",
+      'like to get those things when they are available, please add your info in there.',
+      '',
+      "What we're missing:",
+      '',
+      ...missingLabels.map((l) => `- ${l}`),
+      '',
+      'Write them however they come — "32-30, medium" and "W\'s 8.5 / M\'s 7" are perfectly',
+      'good answers. Brands size harnesses differently, so give yours however it is labelled.',
+      "Anything you're unsure of, leave blank.",
+      '',
+      `It takes a minute here: ${siteUrl()}/instructor`,
+    ].join('\n'),
+  }
+}
+
+type KitGapRow = {
+  id: string
+  first_name: string | null
+  last_name: string | null
+  email: string | null
+  role: string | null
+} & PersonalKit
+
+/** Who we would write to, and what each of them is missing. Reads only. */
+export async function findKitGaps(
+  admin: Admin
+): Promise<{ profileId: string; name: string; email: string; missing: string[] }[]> {
+  const { data } = await admin
+    .from('profiles')
+    .select(`id, first_name, last_name, email, role, ${PERSONAL_KIT_COLUMNS.join(', ')}`)
+    .neq('role', 'student')
+
+  return ((data ?? []) as unknown as KitGapRow[])
+    .map((p) => ({
+      profileId: p.id,
+      name: [p.first_name, p.last_name].filter(Boolean).join(' ').trim(),
+      email: (p.email ?? '').trim(),
+      missing: missingPersonalKit(p),
+    }))
+    .filter((p) => p.email && p.missing.length > 0)
+}
+
+/** Writes to everybody findKitGaps turns up. Claimed per person per month, so
+    a double-click — or a second admin an hour later — cannot mail anyone
+    twice, while next month's ask still goes through. */
+export async function sendKitGapEmails(
+  admin: Admin
+): Promise<{ sent: number; skipped: number; failed: number }> {
+  const people = await findKitGaps(admin)
+  const month = todayISO().slice(0, 7)
+
+  let sent = 0, skipped = 0, failed = 0
+  for (const person of people) {
+    if (!(await claim(admin, 'kit_gap', `${person.profileId}:${month}`))) {
+      skipped++
+      continue
+    }
+    const firstName = person.name.split(' ')[0] || 'Hi'
+    const { subject, text } = kitGapEmail(firstName, person.missing)
+    if (await sendEmail(person.email, subject, text)) sent++
+    else failed++
+  }
+  return { sent, skipped, failed }
 }
