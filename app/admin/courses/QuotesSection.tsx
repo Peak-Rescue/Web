@@ -265,6 +265,15 @@ export default function QuotesSection({
                     ))}
                   </select>
                 </div>
+                {/* In the order the quote itself reads: the overview sets
+                    up the price, the bullets say what it buys. Reversed here
+                    for a while, which is why both labels had to explain where
+                    they would land — a field that needs telling you where it
+                    goes is a field in the wrong place. */}
+                <div className="sm:col-span-3">
+                  <label className={labelCls}>Course overview (shown above the price on the quote page; leave empty to skip it)</label>
+                  <textarea name="course_blurb" rows={4} defaultValue={q.course_blurb ?? ''} className={`${inputCls} resize-y`} />
+                </div>
                 <div className="sm:col-span-3">
                   <label className={labelCls}>Scope bullets (one per line — shown under the price)</label>
                   <ScopeBulletsField
@@ -272,10 +281,6 @@ export default function QuotesSection({
                     initial={q.scope_bullets ?? []}
                     fromCourse={courseBullets}
                   />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className={labelCls}>Course overview (shown above the price on the quote page; leave empty to skip it)</label>
-                  <textarea name="course_blurb" rows={4} defaultValue={q.course_blurb ?? ''} className={`${inputCls} resize-y`} />
                 </div>
                 <div className="sm:col-span-3">
                   {/* Saving a draft changes nothing outside this page, so it
