@@ -11,7 +11,26 @@
 
 export type ContactRole = 'billing'
 
-export type CoursePOC = { name: string; phones: string[]; emails: string[]; role?: ContactRole }
+// `contact_id` is the directory record this person was taken from (267), kept
+// so their job title can be read live rather than copied. A title is a fact
+// about the person — "NCOIC at SOMWTC", "Rec Use Coordinator at the FS" — and
+// it is what tells a reader why they would ring them. Copied onto a course it
+// freezes: correcting it in the library would leave every course that already
+// has them saying the old thing, which is the drift one-row-per-person was
+// built to end.
+//
+// The name, numbers and addresses stay a copy on purpose. Those are who this
+// course actually dealt with, and a later correction to the library must not
+// rewrite what a quote was addressed to. So: details snapshot, title live.
+//
+// Absent on anyone typed by hand, who has no record to read a title from.
+export type CoursePOC = {
+  name: string
+  phones: string[]
+  emails: string[]
+  role?: ContactRole
+  contact_id?: string
+}
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const strList = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : [])
@@ -23,6 +42,7 @@ export function parseContacts(raw: unknown): CoursePOC[] {
       const rec = c && typeof c === 'object' ? (c as Record<string, unknown>) : {}
       const poc: CoursePOC = { name: str(rec.name), phones: strList(rec.phones), emails: strList(rec.emails) }
       if (str(rec.role) === 'billing') poc.role = 'billing'
+      if (str(rec.contact_id)) poc.contact_id = str(rec.contact_id)
       return poc
     })
     .filter((c) => c.name || c.phones.length || c.emails.length)

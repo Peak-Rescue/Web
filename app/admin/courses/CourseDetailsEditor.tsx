@@ -70,6 +70,7 @@ export type CourseDetailsRow = {
 // client component. Rendered by the admin course editor and, behind the same
 // edit control as everything else, by the course page itself.
 export default function CourseDetailsEditor({
+  contactTitles = {},
   instanceId,
   course,
   contacts,
@@ -104,6 +105,9 @@ export default function CourseDetailsEditor({
   /** Work we are hired to do rather than to teach — a standby shift, a set to
       keep safe. It has no students, so it is not asked for a headcount. */
   kind?: 'course' | 'job'
+  /** What each person in the book does, by record. A title is a fact about
+      the person, so it is read off them rather than stored on the course. */
+  contactTitles?: Record<string, string>
 }) {
   const updateDetails = updateInstanceDetails.bind(null, instanceId)
   // A meeting is edited through the short form it was made with. The client,
@@ -174,7 +178,7 @@ export default function CourseDetailsEditor({
               <label className="block text-xs text-zinc-400 mb-1">Client / organization</label>
               <ClientPicker clients={clients} defaultId={course.client_id ?? null} />
             </div>
-            <CourseContactsEditor initial={contacts} instanceId={instanceId} />
+            <CourseContactsEditor initial={contacts} instanceId={instanceId} knownTitles={contactTitles} />
             {/* The locals, kept apart from the client's people above: a
                 landowner in that list is a landowner a quote could be
                 addressed to. */}

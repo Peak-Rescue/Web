@@ -545,7 +545,7 @@ export async function removeCourseResource(instanceId: string, resourceId: strin
  *  So the place is the starting point and the course owns what it takes.
  */
 export async function placeContactsFor(instanceId: string): Promise<
-  { from: string; name: string; phones: string[]; emails: string[] }[]
+  { id: string; from: string; name: string; title: string | null; note: string | null; phones: string[]; emails: string[] }[]
 > {
   const { admin } = await requireTeam(instanceId)
   const { data: inst } = await admin
@@ -574,7 +574,7 @@ export async function placeContactsFor(instanceId: string): Promise<
 
   const { data: links } = await admin
     .from('contact_links')
-    .select('contact_id, client_id, venue_id, region_code, contacts(id, name, role, phone, email)')
+    .select('contact_id, client_id, venue_id, region_code, contacts(id, name, role, note, phone, email)')
     .or(ors.join(','))
 
   type Row = {
@@ -582,9 +582,19 @@ export async function placeContactsFor(instanceId: string): Promise<
     client_id: string | null
     venue_id: string | null
     region_code: string | null
-    contacts: { id: string; name: string; role: string | null; phone: string | null; email: string | null } | null
+    contacts: {
+      id: string
+      name: string
+      role: string | null
+      note: string | null
+      phone: string | null
+      email: string | null
+    } | null
   }
-  const seen = new Map<string, { from: string[]; name: string; phones: string[]; emails: string[] }>()
+  const seen = new Map<
+    string,
+    { id: string; from: string[]; name: string; title: string | null; note: string | null; phones: string[]; emails: string[] }
+  >()
   for (const l of ((links ?? []) as unknown as Row[])) {
     const p = l.contacts
     if (!p?.name) continue
@@ -599,10 +609,17 @@ export async function placeContactsFor(instanceId: string): Promise<
       continue
     }
     seen.set(p.id, {
+      id: p.id,
       from: [from],
-      // The role is kept in the name, because a course contact has nowhere
-      // else to put it and "Ranger district" alone does not say what for.
-      name: p.role ? `${p.name} (${p.role})` : p.name,
+      // The title used to be folded into the name, for want of anywhere else
+      // to put it — which addressed quotes to "Chris Barnecut (NCOIC)",
+      // offered the same person twice because the names no longer matched,
+      // and filed a second record of them the moment anyone saved them back.
+      // It travels as itself now, and is read live off the record rather than
+      // copied: see CoursePOC.contact_id.
+      name: p.name,
+      title: p.role,
+      note: p.note,
       phones: p.phone ? [p.phone] : [],
       emails: p.email ? [p.email] : [],
     })
@@ -850,7 +867,7 @@ export async function keepContactsOnCourse(
  */
 export async function setCoursePlaceContacts(
   instanceId: string,
-  rows: { name: string; phone?: string; email?: string }[]
+  rows: { name: string; phone?: string; email?: string; contact_id?: string }[]
 ): Promise<ActionResult> {
   const { admin } = await requireTeam(instanceId)
   const clean = rows
@@ -858,6 +875,8 @@ export async function setCoursePlaceContacts(
       name: r.name.trim().slice(0, 120),
       phone: r.phone?.trim().slice(0, 40) || undefined,
       email: r.email?.trim().slice(0, 120) || undefined,
+      // Which record this is, so the title can be read off it later.
+      contact_id: r.contact_id || undefined,
     }))
     .filter((r) => r.name)
     .slice(0, 12)

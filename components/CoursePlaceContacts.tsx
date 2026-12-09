@@ -17,7 +17,10 @@ import { placeContactsFor, setCoursePlaceContacts } from '@/app/admin/courses/re
 // course actually deals with is often a name for that week — and editing that
 // must not rewrite the venue for every other course that goes there.
 
-export type PlaceContact = { name: string; phone?: string; email?: string }
+// `contact_id` is the directory record this row came from, kept so the job
+// title shows live rather than frozen into the name. The details stay a copy:
+// see CoursePOC in lib/contacts.ts, which says why.
+export type PlaceContact = { name: string; phone?: string; email?: string; contact_id?: string }
 
 // Where a row came from, held only on this screen: one picked off the
 // venue's list is already filed, and one typed here is what "Save to library"
@@ -36,7 +39,7 @@ export default function CoursePlaceContacts({
 }) {
   const [rows, setRows] = useState<Row[]>(initial)
   const [filingRow, setFilingRow] = useState<number | null>(null)
-  const [offered, setOffered] = useState<{ from: string; name: string; phones: string[]; emails: string[] }[] | null>(null)
+  const [offered, setOffered] = useState<Awaited<ReturnType<typeof placeContactsFor>> | null>(null)
   const [looking, setLooking] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -167,8 +170,16 @@ export default function CoursePlaceContacts({
               setLooking(true)
               try {
                 const saved = await placeContactsFor(instanceId)
+                // On the record, not the name: the same person under a
+                // typo, or with their title once folded in, slipped past a
+                // name match and was offered all over again.
                 const fresh = saved.filter(
-                  (c) => !rows.some((r) => r.name.trim().toLowerCase() === c.name.toLowerCase())
+                  (c) =>
+                    !rows.some(
+                      (r) =>
+                        r.contact_id === c.id ||
+                        r.name.trim().toLowerCase() === c.name.toLowerCase()
+                    )
                 )
                 if (fresh.length) setOffered(fresh)
                 else write([...rows, { name: '' }])
@@ -190,15 +201,20 @@ export default function CoursePlaceContacts({
                   // Written by `write`, now, rather than waiting for a save
                   // of the form around it. Left in the browser, the import
                   // went with the editor when it closed.
-                  write([...rows, { name: c.name, phone: c.phones[0], email: c.emails[0], filed: c.from }])
+                  write([
+                    ...rows,
+                    { name: c.name, phone: c.phones[0], email: c.emails[0], filed: c.from, contact_id: c.id },
+                  ])
                   setOffered(null)
                 }}
                 className="w-full text-left text-xs px-1.5 py-1 rounded hover:bg-zinc-800/70 transition-colors"
               >
                 <span className="text-zinc-200">{c.name}</span>
+                {c.title && <span className="text-zinc-400">{' · '}{c.title}</span>}
                 <span className="text-zinc-600">
                   {' · '}{[...c.phones, ...c.emails].join(', ') || 'no number'}{' · from '}{c.from}
                 </span>
+                {c.note && <span className="block text-zinc-600 pl-1">{c.note}</span>}
               </button>
             ))}
             <div className="flex items-center gap-3 px-1.5 pt-1">

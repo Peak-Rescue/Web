@@ -82,6 +82,7 @@ export default function CourseContactsEditor({
   instanceId,
   onSave,
   hideBilling = false,
+  knownTitles = {},
 }: {
   initial: CoursePOC[]
   /** For a page with no form around it: called with the list whenever it has
@@ -92,6 +93,10 @@ export default function CourseContactsEditor({
   /** Absent while the course is still being created: there is nothing to
       file a person against until it exists. */
   instanceId?: string
+  /** Job titles for the people already on this list, by record, read off the
+      library by whoever rendered the page. A title is a fact about the
+      person, so it is looked up rather than stored: see CoursePOC. */
+  knownTitles?: Record<string, string>
 }) {
   const [pocs, setPocs] = useState<CoursePOC[]>(() =>
     (initial.length ? initial : [{ name: '', phones: [], emails: [] }]).map((p) => ({
@@ -99,8 +104,10 @@ export default function CourseContactsEditor({
       phones: p.phones.length ? p.phones : [''],
       emails: p.emails.length ? p.emails : [''],
       // Carried, or a saved billing contact reloads as "POC 2" and the next
-      // auto-save writes it back untagged.
+      // auto-save writes it back untagged. The record they came from goes the
+      // same way, for the same reason.
       ...(p.role ? { role: p.role } : {}),
+      ...(p.contact_id ? { contact_id: p.contact_id } : {}),
     }))
   )
   const hiddenRef = useRef<HTMLInputElement>(null)
@@ -117,7 +124,10 @@ export default function CourseContactsEditor({
   // been possible here for a while; reading one back in has not, so the same
   // name was retyped onto every course for the same client. The local
   // contacts below have had this door the whole time.
-  const [offered, setOffered] = useState<{ from: string; name: string; phones: string[]; emails: string[] }[] | null>(null)
+  const [offered, setOffered] = useState<Awaited<ReturnType<typeof placeContactsFor>> | null>(null)
+  /** Job titles, by record, for the people on this list — read off the
+      library rather than stored, so correcting one corrects it here too. */
+  const [titles, setTitles] = useState<Record<string, string>>(() => ({ ...knownTitles }))
   const [looking, setLooking] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
 
@@ -148,9 +158,20 @@ export default function CourseContactsEditor({
     setFailed(null)
     try {
       const saved = await placeContactsFor(instanceId)
+      // On the record, not the name: the same person under a typo, or with
+      // their title once folded into their name, slipped past a name match
+      // and was offered all over again.
       const fresh = saved.filter(
-        (c) => !pocs.some((p) => p.name.trim().toLowerCase() === c.name.toLowerCase())
+        (c) =>
+          !pocs.some(
+            (p) => p.contact_id === c.id || p.name.trim().toLowerCase() === c.name.toLowerCase()
+          )
       )
+      setTitles((t) => {
+        const next = { ...t }
+        for (const c of saved) if (c.title) next[c.id] = c.title
+        return next
+      })
       if (fresh.length) setOffered(fresh)
       else {
         shiftFiled(insertAt(pocs))
@@ -167,16 +188,18 @@ export default function CourseContactsEditor({
   /** Somebody taken from the library. They arrive already filed — that is
       where they came from — so the row says so instead of offering to file
       them a second time. */
-  function takeOffer(c: { from: string; name: string; phones: string[]; emails: string[] }) {
+  function takeOffer(c: NonNullable<typeof offered>[number]) {
     const at = insertAt(pocs)
     shiftFiled(at)
     setFiled((f) => ({ ...f, [at]: c.from }))
+    if (c.title) setTitles((t) => ({ ...t, [c.id]: c.title as string }))
     update(
       (n) =>
         void n.splice(at, 0, {
           name: c.name,
           phones: c.phones.length ? [...c.phones] : [''],
           emails: c.emails.length ? [...c.emails] : [''],
+          contact_id: c.id,
         }),
       { notify: true }
     )
@@ -189,6 +212,7 @@ export default function CourseContactsEditor({
       phones: p.phones.map((s) => s.trim()).filter(Boolean),
       emails: p.emails.map((s) => s.trim()).filter(Boolean),
       ...(p.role ? { role: p.role } : {}),
+      ...(p.contact_id ? { contact_id: p.contact_id } : {}),
     }))
     .filter((p) => p.name || p.phones.length || p.emails.length)
 
@@ -284,6 +308,13 @@ export default function CourseContactsEditor({
               onChange={(e) => update((n) => void (n[i].name = e.target.value))}
               className={inputCls}
             />
+            {/* Read off their record, not typed here: what they do and where,
+                which is what tells a reader why they would ring them. Shown
+                rather than stored so correcting it in the library corrects
+                it on every course they are on. */}
+            {p.contact_id && titles[p.contact_id] && (
+              <p className="text-[11px] text-zinc-500 mt-1">{titles[p.contact_id]}</p>
+            )}
           </div>
           <ListField
             label="Phone"
@@ -339,12 +370,18 @@ export default function CourseContactsEditor({
               className="w-full text-left text-xs px-1.5 py-1 rounded hover:bg-zinc-800/70 transition-colors"
             >
               <span className="text-zinc-200">{c.name}</span>
+              {c.title && <span className="text-zinc-400">{' · '}{c.title}</span>}
               <span className="text-zinc-600">
                 {' · '}
                 {[...c.phones, ...c.emails].join(', ') || 'no number'}
                 {' · from '}
                 {c.from}
               </span>
+              {/* The note stays where it lives. Shown while you choose, so it
+                  can inform the choice, and not copied onto the course, where
+                  it would still say "ask for his .mil" long after he gave it
+                  to us. */}
+              {c.note && <span className="block text-zinc-600 pl-1">{c.note}</span>}
             </button>
           ))}
           <div className="flex items-center gap-3 px-1.5 pt-1">

@@ -293,6 +293,15 @@ export default async function CourseView({
     ? admin.from('venues').select('id, name, region, region_code, client_name, notes, links, contacts, active').order('name')
     : Promise.resolve({ data: null }))
 
+  // Job titles for everyone in the book, so a POC taken from it can say what
+  // they do without the title being copied onto the course and freezing.
+  // Fetched whole, in this round, rather than by the ids on this course:
+  // those are not known until the course itself has loaded, and a query that
+  // waits for it costs a round trip to read two short columns.
+  const contactTitlesPromise = keep(showAsAdmin
+    ? admin.from('contacts').select('id, role')
+    : Promise.resolve({ data: null }))
+
   // Who this course can be pinned on. Admins only, and only for an admin —
   // an instructor cannot hand a course to somebody, so they are not shown a
   // picker that would not save.
@@ -964,12 +973,22 @@ export default async function CourseView({
     internal: Boolean(o.internal),
     client: o.client_name,
   }))
+  const { data: contactTitleRows } = await contactTitlesPromise
+  const contactTitles = Object.fromEntries(
+    ((contactTitleRows ?? []) as { id: string; role: string | null }[])
+      .filter((c) => c.role?.trim())
+      .map((c) => [c.id, c.role as string])
+  )
   const coursePocs = parseContacts(inst.contacts)
   // The course's own local contacts — the ranger district, the landowner.
   // Read beside the client's people rather than only inside the form that
   // adds them.
-  const placeContacts = ((inst.place_contacts ?? []) as { name: string; phone?: string; email?: string }[])
-    .filter((c) => c.name?.trim())
+  const placeContacts = ((inst.place_contacts ?? []) as {
+    name: string
+    phone?: string
+    email?: string
+    contact_id?: string
+  }[]).filter((c) => c.name?.trim())
 
   // Loaded for staff only: the catalog is every item we own, and a student's
   // page has no use for it.
@@ -1748,6 +1767,7 @@ export default async function CourseView({
                       course={inst as unknown as React.ComponentProps<typeof CourseDetailsEditor>['course']}
                       kind={jobNotCourse ? 'job' : 'course'}
                       contacts={coursePocs}
+                      contactTitles={contactTitles}
                       placeContacts={placeContacts}
                       venues={(venueRows ?? []) as unknown as React.ComponentProps<typeof CourseDetailsEditor>['venues']}
                       offDays={(offDays ?? []) as unknown as React.ComponentProps<typeof CourseDetailsEditor>['offDays']}
