@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CoursePOC } from '@/lib/contacts'
 import TrashIcon from '@/components/TrashIcon'
 import FileContactCard from '@/components/FileContactCard'
+import { placeContactsFor } from '@/app/admin/courses/resource-actions'
 
 const inputCls =
   'w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-zinc-500'
@@ -111,6 +112,77 @@ export default function CourseContactsEditor({
   const [filingRow, setFilingRow] = useState<number | null>(null)
   const hasBilling = pocs.some((p) => p.role === 'billing')
 
+  // The people this course can already reach — its client's, its venue's and
+  // its region's, one row each (267). Filing a person out to the library has
+  // been possible here for a while; reading one back in has not, so the same
+  // name was retyped onto every course for the same client. The local
+  // contacts below have had this door the whole time.
+  const [offered, setOffered] = useState<{ from: string; name: string; phones: string[]; emails: string[] }[] | null>(null)
+  const [looking, setLooking] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  /** Where a new POC goes: above the billing contact, which stays last. */
+  const insertAt = (list: CoursePOC[]) => {
+    const at = list.findIndex((c) => c.role === 'billing')
+    return at === -1 ? list.length : at
+  }
+  /** Keys in `filed` are positions, so an insert has to carry the rows below
+      it down with the rows themselves — otherwise adding a POC above the
+      billing contact moves somebody else's "On file" onto them. */
+  const shiftFiled = (from: number) =>
+    setFiled((f) =>
+      Object.fromEntries(
+        Object.entries(f).map(([k, v]) => [Number(k) >= from ? Number(k) + 1 : Number(k), v])
+      )
+    )
+
+  /** The + POC door. Offers the course's own people when there are any it
+      does not already list, and otherwise does what it always did: a blank
+      row, which is what the button was asked for. */
+  async function addPoc() {
+    if (!instanceId) {
+      update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
+      return
+    }
+    setLooking(true)
+    setFailed(null)
+    try {
+      const saved = await placeContactsFor(instanceId)
+      const fresh = saved.filter(
+        (c) => !pocs.some((p) => p.name.trim().toLowerCase() === c.name.toLowerCase())
+      )
+      if (fresh.length) setOffered(fresh)
+      else {
+        shiftFiled(insertAt(pocs))
+        update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
+      }
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : 'Could not look up this course’s contacts')
+      update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
+    } finally {
+      setLooking(false)
+    }
+  }
+
+  /** Somebody taken from the library. They arrive already filed — that is
+      where they came from — so the row says so instead of offering to file
+      them a second time. */
+  function takeOffer(c: { from: string; name: string; phones: string[]; emails: string[] }) {
+    const at = insertAt(pocs)
+    shiftFiled(at)
+    setFiled((f) => ({ ...f, [at]: c.from }))
+    update(
+      (n) =>
+        void n.splice(at, 0, {
+          name: c.name,
+          phones: c.phones.length ? [...c.phones] : [''],
+          emails: c.emails.length ? [...c.emails] : [''],
+        }),
+      { notify: true }
+    )
+    setOffered(null)
+  }
+
   const cleaned = pocs
     .map((p) => ({
       name: p.name.trim(),
@@ -194,18 +266,14 @@ export default function CourseContactsEditor({
                   <button
                     type="button"
                     title="Add another POC"
+                    disabled={looking}
                     // Inserted above the billing contact, which stays last:
                     // it is the end of the list in the same sense that it is
                     // the end of the job.
-                    onClick={() =>
-                      update((n) => {
-                        const at = n.findIndex((c) => c.role === 'billing')
-                        n.splice(at === -1 ? n.length : at, 0, { name: '', phones: [''], emails: [''] })
-                      })
-                    }
+                    onClick={() => void addPoc()}
                     className={miniBtnCls}
                   >
-                    + POC
+                    {looking ? '…' : '+ POC'}
                   </button>
                 )}
               </span>
@@ -256,6 +324,53 @@ export default function CourseContactsEditor({
         )}
         </Fragment>
       ))}
+
+      {/* Offered under the list, across the full width. Beside the + POC
+          button it would be a list of people folded into one column of a
+          three-column grid — the same reason the filing card sits here. */}
+      {offered && (
+        <div className="rounded border border-zinc-800 bg-zinc-900/60 p-2 space-y-1">
+          <p className="text-[11px] text-zinc-500 px-1.5 pb-0.5">Already known to this course</p>
+          {offered.map((c, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => takeOffer(c)}
+              className="w-full text-left text-xs px-1.5 py-1 rounded hover:bg-zinc-800/70 transition-colors"
+            >
+              <span className="text-zinc-200">{c.name}</span>
+              <span className="text-zinc-600">
+                {' · '}
+                {[...c.phones, ...c.emails].join(', ') || 'no number'}
+                {' · from '}
+                {c.from}
+              </span>
+            </button>
+          ))}
+          <div className="flex items-center gap-3 px-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                shiftFiled(insertAt(pocs))
+                update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
+                setOffered(null)
+              }}
+              className="text-xs text-zinc-400 hover:text-white transition-colors"
+            >
+              + Someone else
+            </button>
+            <button
+              type="button"
+              onClick={() => setOffered(null)}
+              className="text-xs text-zinc-600 hover:text-zinc-300 transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {failed && <p className="text-xs text-pr-red">{failed}</p>}
 
       {/* One box, the state of one fact: invoices follow the point of contact
           unless somebody says otherwise. A checkbox rather than a sentence

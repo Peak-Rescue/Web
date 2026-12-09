@@ -1016,6 +1016,52 @@ export async function paintWeekendsOff(
   return { clash: await crewClashNotice(admin, instanceId) }
 }
 
+// A custom booking is work we are hired to do, or a course we teach.
+//
+// 296 set this once, when the booking was made, on the reasoning that a typed
+// course reads its answer off its offering and only a custom one has to say.
+// True — but a custom booking made as a course and later understood to be a
+// job had no way back, and the only way to correct one was SQL. The fact is
+// still one fact; it just turns out to be one somebody learns late.
+//
+// Only a custom booking. A typed course is whatever its offering is, and
+// writing this on one would change nothing while looking like it had.
+//
+// Becoming a job hides the students, curriculum and gear doors, so it refuses
+// while any of those hold something: hiding an enrolled student is how
+// somebody stops being on a course without anybody deciding they should.
+export async function setCourseJob(instanceId: string, job: boolean) {
+  await requireAdmin()
+  const admin = createAdminClient()
+
+  const { data: inst } = await admin
+    .from('course_instances')
+    .select('course_type')
+    .eq('id', instanceId)
+    .single()
+  if (!inst) throw new Error('Course not found')
+  if (inst.course_type !== 'custom') {
+    throw new Error('Only a custom booking can be switched between a course and a job — this one is a typed offering')
+  }
+
+  if (job) {
+    const { count } = await admin
+      .from('enrollments')
+      .select('id', { count: 'exact', head: true })
+      .eq('instance_id', instanceId)
+    if (count && count > 0) {
+      throw new Error(
+        `${count} ${count === 1 ? 'person is' : 'people are'} enrolled — a job has no students, so unenrol them first or leave this a course`
+      )
+    }
+  }
+
+  const { error } = await admin.from('course_instances').update({ job }).eq('id', instanceId)
+  if (error) throw new Error(error.message)
+  revalidatePath(`/admin/courses/${instanceId}`)
+  revalidatePath(`/portal/${instanceId}`)
+}
+
 // One answer for the whole course: the crew stays over the weekend on the
 // clock, or they go home and are off it. Asked per break for a while, which
 // only ever produced the same answer written several times.

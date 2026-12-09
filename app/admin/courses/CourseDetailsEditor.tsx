@@ -4,6 +4,7 @@ import OffDayTravelToggle from './OffDayTravelToggle'
 import TrashIcon from '@/components/TrashIcon'
 import InfoHint from '@/components/InfoHint'
 import { CourseTypeSelect } from './CourseTypeSelect'
+import CourseJobToggle from './CourseJobToggle'
 import MeetingFields from './MeetingFields'
 import MeetingInviteSection from './MeetingInviteSection'
 import CourseLocationFields from '@/components/CourseLocationFields'
@@ -139,6 +140,11 @@ export default function CourseDetailsEditor({
             defaultCustomCategories={course.custom_categories ?? []}
             defaultInternal={internal}
           />
+        )}
+        {/* Only a custom booking is asked: a typed offering already answers
+            it. Its own write, outside the form's fields — see the toggle. */}
+        {!meeting && course.course_type === 'custom' && (
+          <CourseJobToggle instanceId={instanceId} job={kind === 'job'} />
         )}
         <div>
           <label className="block text-xs text-zinc-400 mb-1">Status</label>
