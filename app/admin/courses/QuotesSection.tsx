@@ -7,6 +7,7 @@ import { createQuote, updateQuote, setQuoteStatus, deleteQuote, sendQuote, reope
 import QuoteTotalFields from './QuoteTotalFields'
 import ScopeBulletsField from './ScopeBulletsField'
 import { quoteNumber, type QuoteOption, type QuoteRow } from '@/lib/quotes'
+import type { CcCandidate } from '@/lib/contacts'
 import { fmtMoney } from '@/lib/expenses'
 import StatusChip, { QUOTE_STATUS } from '@/components/StatusChip'
 import InfoHint from '@/components/InfoHint'
@@ -48,7 +49,7 @@ export default function QuotesSection({
   refNumber: number
   quotes: QuoteRow[]
   contactEmail: string | null
-  ccOptions: string[]
+  ccOptions: CcCandidate[]
   /** Admins who can be copied on the client's email — the receipt that says
       the quote went out, without their having to check the portal. */
   adminCcOptions: { id: string; name: string; email: string }[]

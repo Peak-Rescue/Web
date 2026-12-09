@@ -990,7 +990,7 @@ export async function sendQuote(instanceId: string, quoteId: string, formData?: 
     : 'dates TBD'
 
   // Only emails actually on the course's contacts can be CC'd.
-  const allowedCc = new Set(ccEmailOptions(contacts))
+  const allowedCc = new Set(ccEmailOptions(contacts).map((c) => c.email))
   const requestedCc = (formData?.getAll('cc_extra') ?? []).map(String).filter((e) => allowedCc.has(e))
   // Colleagues, on the client-facing mail itself. The portal already records
   // that a quote went out, but a copy landing in someone's inbox is what tells

@@ -148,7 +148,7 @@ export async function sendGearOrder(instanceId: string, orderId: string, formDat
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://peak-rescue.com'
   const link = `${siteUrl}/gear-order/${order.accept_token}`
 
-  const allowedCc = new Set(ccEmailOptions(contacts))
+  const allowedCc = new Set(ccEmailOptions(contacts).map((c) => c.email))
   const contactCc = (formData?.getAll('cc_extra') ?? []).map(String).filter((e) => allowedCc.has(e))
 
   // Colleagues copied on the client-facing mail — the receipt that says the

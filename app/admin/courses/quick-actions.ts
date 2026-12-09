@@ -2,7 +2,7 @@
 
 import { requireAdminUser } from '@/lib/course-access'
 import { crewPlanOf } from '@/lib/staffing-roles'
-import { parseContacts, primaryContactEmail, ccEmailOptions } from '@/lib/contacts'
+import { parseContacts, primaryContactEmail, ccEmailOptions, type CcCandidate } from '@/lib/contacts'
 import { loadStaffingPanel, type StaffingPanelData } from '@/lib/staffing-panel'
 import { loadBillingPanel, type BillingPanelData } from '@/lib/billing-handoff'
 import { loadTasksWithDocs, type LoadedTask } from '@/lib/course-tasks'
@@ -66,7 +66,7 @@ export type QuoteQuickData = {
   drafts: QuickQuote[]
   /** Where the quote would go, or null if the course has no POC email yet. */
   contactEmail: string | null
-  ccOptions: string[]
+  ccOptions: CcCandidate[]
   adminCcOptions: { id: string; name: string; email: string }[]
 }
 

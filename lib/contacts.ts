@@ -145,12 +145,28 @@ export function greetingNames(contacts: CoursePOC[]): string | null {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-// Every other email on file — offered as opt-in CCs when sending a quote.
-// The billing POC is in here: copying them on the quote is a choice worth
-// offering, just not one worth making for you.
-export function ccEmailOptions(contacts: CoursePOC[]): string[] {
+export type CcCandidate = { email: string; name: string; role?: ContactRole }
+
+// Every other email on file — who a quote *could* also go to, which is not
+// the same as who it should. The billing POC is in here: copying them is a
+// choice worth offering, just not one worth making for you.
+//
+// Each carries the name it belongs to. Offered as bare addresses they were
+// unreadable in the one case that matters — two people at one organisation
+// differ by a few characters in the middle of an address, and the thing you
+// are about to do is send one of them a price.
+export function ccEmailOptions(contacts: CoursePOC[]): CcCandidate[] {
   const primary = primaryContactEmail(contacts)
-  return [...new Set(contacts.flatMap((c) => c.emails))].filter((e) => e !== primary)
+  const seen = new Set<string>()
+  const out: CcCandidate[] = []
+  for (const c of contacts) {
+    for (const email of c.emails) {
+      if (email === primary || seen.has(email)) continue
+      seen.add(email)
+      out.push({ email, name: c.name, ...(c.role ? { role: c.role } : {}) })
+    }
+  }
+  return out
 }
 
 // An instructor's own contact details, filtered for a page students read.
