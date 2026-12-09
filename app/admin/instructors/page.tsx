@@ -9,6 +9,7 @@ import AddInstructorButton from './AddInstructorButton'
 import KitGapButton from './KitGapButton'
 import { sendKitGapEmailsAction, setKitExemptAction } from './actions'
 import { findKitGaps, kitGapsExempt, kitGapsAsked, kitGapEmail } from '@/lib/notifications'
+import { missingPersonalKit } from '@/lib/profile-sizes'
 import { InviteButton } from './InviteButton'
 
 export default async function AdminInstructorsPage() {
@@ -34,11 +35,14 @@ export default async function AdminInstructorsPage() {
   const kitGapsOff = kitGapsExempt(kitGaps)
   const kitGapsOn = kitGapsAsked(kitGaps)
 
-  // The letter the first person on the list would get, built by the same
-  // function that sends it, so the panel cannot show one thing and send
-  // another.
-  const kitPreview = kitGapsOn[0]
-    ? kitGapEmail(kitGapsOn[0].name.split(' ')[0] || 'Hi', kitGapsOn[0].missing)
+  // The letter, built by the same function that sends it, so the panel cannot
+  // show one thing and send another. Deliberately nobody's copy: a real name
+  // at the top reads as the name everybody gets, and a real person's blanks
+  // read as the list everybody gets. Both are wrong — each letter is addressed
+  // to its reader and names only their own blanks — so the example says so by
+  // standing in for all of them.
+  const kitPreview = kitGapsOn.length > 0
+    ? kitGapEmail('[First name]', missingPersonalKit({}))
     : null
 
   // Instructors table is the source of truth

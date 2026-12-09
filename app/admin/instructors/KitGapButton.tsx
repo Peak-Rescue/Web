@@ -95,20 +95,27 @@ export default function KitGapButton({ all, exempt, preview, send, setExempt }: 
 
   return (
     <>
-      <div className="flex flex-col items-end gap-0.5">
+      {/* The last-asked note hangs below the row rather than sitting in it:
+          in the flow it made this button a two-line block and knocked it out
+          of line with the others. */}
+      <div className="relative">
         <button
           type="button"
           onClick={() => setOpen(true)}
           className={count === 0
             ? 'text-xs text-zinc-500 hover:text-zinc-300 transition-colors'
-            : 'px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded text-xs font-medium transition-colors'}
+            : 'text-xs px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded transition-colors'}
         >
           {count === 0
             ? `${exempt.length} not asked for sizes`
             : `Ask ${count} for sizes & address`}
         </button>
         {count > 0 && lastAsked
-          ? <span className="text-[11px] text-zinc-500">{`Last ${sinceAsked(lastAsked)}`}</span>
+          ? (
+            <span className="absolute top-full right-0 mt-1 whitespace-nowrap text-[11px] text-zinc-500">
+              {`Last ${sinceAsked(lastAsked)}`}
+            </span>
+          )
           : null}
       </div>
 
@@ -181,8 +188,9 @@ export default function KitGapButton({ all, exempt, preview, send, setExempt }: 
 
             {preview && count > 0 ? (
               <div className="mb-5">
-                <p className="text-xs text-zinc-400 mb-1">
-                  {`What ${all[0]?.name.split(' ')[0] ?? 'the first person'} receives:`}
+                <p className="text-xs text-zinc-400 mb-1">Example letter</p>
+                <p className="text-[11px] text-zinc-500 mb-2">
+                  Each one is addressed to its reader and lists only that person&rsquo;s own blanks.
                 </p>
                 <p className="text-xs text-zinc-300 mb-2">{`Subject: ${preview.subject}`}</p>
                 <pre className="text-[11px] leading-relaxed text-zinc-400 bg-zinc-950 border border-zinc-800 rounded p-3 whitespace-pre-wrap">
