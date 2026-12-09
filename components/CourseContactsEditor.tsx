@@ -5,6 +5,7 @@ import type { CoursePOC } from '@/lib/contacts'
 import TrashIcon from '@/components/TrashIcon'
 import FileContactCard from '@/components/FileContactCard'
 import { placeContactsFor } from '@/app/admin/courses/resource-actions'
+import ContactOfferList, { type ContactOffer } from '@/components/ContactOfferList'
 
 const inputCls =
   'w-full bg-zinc-800 border border-zinc-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-zinc-500'
@@ -124,7 +125,7 @@ export default function CourseContactsEditor({
   // been possible here for a while; reading one back in has not, so the same
   // name was retyped onto every course for the same client. The local
   // contacts below have had this door the whole time.
-  const [offered, setOffered] = useState<Awaited<ReturnType<typeof placeContactsFor>> | null>(null)
+  const [offered, setOffered] = useState<ContactOffer[] | null>(null)
   /** Job titles, by record, for the people on this list — read off the
       library rather than stored, so correcting one corrects it here too. */
   const [titles, setTitles] = useState<Record<string, string>>(() => ({ ...knownTitles }))
@@ -146,6 +147,18 @@ export default function CourseContactsEditor({
       )
     )
 
+  /** The book, as it stands now. Re-read after an edit so the list shows
+      what was just corrected rather than what it was opened with. */
+  async function look() {
+    const saved = await placeContactsFor(instanceId!)
+    setTitles((t) => {
+      const next = { ...t }
+      for (const c of saved) if (c.title) next[c.id] = c.title
+      return next
+    })
+    return saved
+  }
+
   /** The + POC door. Offers the course's own people when there are any it
       does not already list, and otherwise does what it always did: a blank
       row, which is what the button was asked for. */
@@ -157,7 +170,7 @@ export default function CourseContactsEditor({
     setLooking(true)
     setFailed(null)
     try {
-      const saved = await placeContactsFor(instanceId)
+      const saved = await look()
       // On the record, not the name: the same person under a typo, or with
       // their title once folded into their name, slipped past a name match
       // and was offered all over again.
@@ -167,11 +180,6 @@ export default function CourseContactsEditor({
             (p) => p.contact_id === c.id || p.name.trim().toLowerCase() === c.name.toLowerCase()
           )
       )
-      setTitles((t) => {
-        const next = { ...t }
-        for (const c of saved) if (c.title) next[c.id] = c.title
-        return next
-      })
       if (fresh.length) setOffered(fresh)
       else {
         shiftFiled(insertAt(pocs))
@@ -188,7 +196,7 @@ export default function CourseContactsEditor({
   /** Somebody taken from the library. They arrive already filed — that is
       where they came from — so the row says so instead of offering to file
       them a second time. */
-  function takeOffer(c: NonNullable<typeof offered>[number]) {
+  function takeOffer(c: ContactOffer) {
     const at = insertAt(pocs)
     shiftFiled(at)
     setFiled((f) => ({ ...f, [at]: c.from }))
@@ -360,51 +368,17 @@ export default function CourseContactsEditor({
           button it would be a list of people folded into one column of a
           three-column grid — the same reason the filing card sits here. */}
       {offered && (
-        <div className="rounded border border-zinc-800 bg-zinc-900/60 p-2 space-y-1">
-          <p className="text-[11px] text-zinc-500 px-1.5 pb-0.5">Already known to this course</p>
-          {offered.map((c, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => takeOffer(c)}
-              className="w-full text-left text-xs px-1.5 py-1 rounded hover:bg-zinc-800/70 transition-colors"
-            >
-              <span className="text-zinc-200">{c.name}</span>
-              {c.title && <span className="text-zinc-400">{' · '}{c.title}</span>}
-              <span className="text-zinc-600">
-                {' · '}
-                {[...c.phones, ...c.emails].join(', ') || 'no number'}
-                {' · from '}
-                {c.from}
-              </span>
-              {/* The note stays where it lives. Shown while you choose, so it
-                  can inform the choice, and not copied onto the course, where
-                  it would still say "ask for his .mil" long after he gave it
-                  to us. */}
-              {c.note && <span className="block text-zinc-600 pl-1">{c.note}</span>}
-            </button>
-          ))}
-          <div className="flex items-center gap-3 px-1.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                shiftFiled(insertAt(pocs))
-                update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
-                setOffered(null)
-              }}
-              className="text-xs text-zinc-400 hover:text-white transition-colors"
-            >
-              + Someone else
-            </button>
-            <button
-              type="button"
-              onClick={() => setOffered(null)}
-              className="text-xs text-zinc-600 hover:text-zinc-300 transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
+        <ContactOfferList
+          offered={offered}
+          onPick={takeOffer}
+          onBlank={() => {
+            shiftFiled(insertAt(pocs))
+            update((n) => void n.splice(insertAt(n), 0, { name: '', phones: [''], emails: [''] }))
+            setOffered(null)
+          }}
+          onCancel={() => setOffered(null)}
+          onChanged={() => void look().then(setOffered).catch(() => setOffered(null))}
+        />
       )}
 
       {failed && <p className="text-xs text-pr-red">{failed}</p>}

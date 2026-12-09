@@ -545,7 +545,18 @@ export async function removeCourseResource(instanceId: string, resourceId: strin
  *  So the place is the starting point and the course owns what it takes.
  */
 export async function placeContactsFor(instanceId: string): Promise<
-  { id: string; from: string; name: string; title: string | null; note: string | null; phones: string[]; emails: string[] }[]
+  {
+    id: string
+    from: string
+    name: string
+    title: string | null
+    note: string | null
+    phones: string[]
+    emails: string[]
+    /** Where this person is filed, so a correction made while importing them
+        opens the same editor the book uses and files it the same way. */
+    homes: { key: string; label: string }[]
+  }[]
 > {
   const { admin } = await requireTeam(instanceId)
   const { data: inst } = await admin
@@ -593,7 +604,16 @@ export async function placeContactsFor(instanceId: string): Promise<
   }
   const seen = new Map<
     string,
-    { id: string; from: string[]; name: string; title: string | null; note: string | null; phones: string[]; emails: string[] }
+    {
+      id: string
+      from: string[]
+      name: string
+      title: string | null
+      note: string | null
+      phones: string[]
+      emails: string[]
+      homes: { key: string; label: string }[]
+    }
   >()
   for (const l of ((links ?? []) as unknown as Row[])) {
     const p = l.contacts
@@ -603,9 +623,15 @@ export async function placeContactsFor(instanceId: string): Promise<
       : l.venue_id
         ? venue?.name ?? 'this venue'
         : regionLabel(String(l.region_code)) || String(l.region_code)
+    const key = l.client_id
+      ? `client:${l.client_id}`
+      : l.venue_id
+        ? `venue:${l.venue_id}`
+        : `region:${l.region_code}`
     const have = seen.get(p.id)
     if (have) {
       if (!have.from.includes(from)) have.from.push(from)
+      if (!have.homes.some((h) => h.key === key)) have.homes.push({ key, label: from })
       continue
     }
     seen.set(p.id, {
@@ -622,6 +648,7 @@ export async function placeContactsFor(instanceId: string): Promise<
       note: p.note,
       phones: p.phone ? [p.phone] : [],
       emails: p.email ? [p.email] : [],
+      homes: [{ key, label: from }],
     })
   }
 
@@ -679,7 +706,7 @@ export async function fileContactToPlace(
   /** A local contact typed into the course's own list, which writes itself.
       Said yes here, the course keeps them too. */
   alsoKeepOnCourse = false
-): Promise<{ error: string } | { filedWith: string }> {
+): Promise<{ error: string } | { filedWith: string; kept?: string[] }> {
   const { admin, client, venue, region } = await contactShelves(instanceId)
   const name = contact.name.trim()
   if (!name) return { error: 'A contact needs a name.' }
@@ -712,7 +739,9 @@ export async function fileContactToPlace(
     note: contact.note,
   })
   if ('error' in saved) return saved
-  return { filedWith: target.label }
+  // What the book already held and went on holding, so filing somebody whose
+  // job has changed does not look like filing somebody whose job has not.
+  return saved.kept ? { filedWith: target.label, kept: saved.kept } : { filedWith: target.label }
 }
 
 // Uploading a document onto a course, and keeping it.

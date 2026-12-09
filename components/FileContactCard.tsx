@@ -127,6 +127,7 @@ export default function FileContactCard({
               // One at a time, so a client that takes them and a venue that
               // refuses report separately rather than the pair failing.
               const filedWith: string[] = []
+              const kept: string[] = []
               for (const shelf of card.shelves) {
                 const res = await fileContactToPlace(
                   instanceId,
@@ -142,8 +143,18 @@ export default function FileContactCard({
                 )
                 if ('error' in res) { setError(res.error); return }
                 filedWith.push(res.filedWith)
+                for (const k of res.kept ?? []) if (!kept.includes(k)) kept.push(k)
               }
               onFiled(filedWith.join(' and '))
+              // Filed either way — this is not a failure. But the book's
+              // answer and yours differ, and the book kept its own, so say
+              // which rather than let the correction look as though it took.
+              if (kept.length) {
+                setError(
+                  `Filed. The book already had a different ${kept.join(' and ')} and kept ${kept.length > 1 ? 'those' : 'that'} — change ${kept.length > 1 ? 'them' : 'it'} on the contact itself.`
+                )
+                return
+              }
               setOpen(false)
             } finally {
               setBusy(false)

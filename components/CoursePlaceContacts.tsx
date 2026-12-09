@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import TrashIcon from '@/components/TrashIcon'
 import FileContactCard from '@/components/FileContactCard'
 import { placeContactsFor, setCoursePlaceContacts } from '@/app/admin/courses/resource-actions'
+import ContactOfferList, { type ContactOffer } from '@/components/ContactOfferList'
 
 // Who to ring about where the course is — the ranger district, the landowner,
 // whoever holds the gate code.
@@ -39,7 +40,7 @@ export default function CoursePlaceContacts({
 }) {
   const [rows, setRows] = useState<Row[]>(initial)
   const [filingRow, setFilingRow] = useState<number | null>(null)
-  const [offered, setOffered] = useState<Awaited<ReturnType<typeof placeContactsFor>> | null>(null)
+  const [offered, setOffered] = useState<ContactOffer[] | null>(null)
   const [looking, setLooking] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -192,51 +193,25 @@ export default function CoursePlaceContacts({
             {looking ? 'Looking…' : '+ Add contact'}
           </button>
         ) : (
-          <div className="rounded border border-zinc-800 bg-zinc-900/60 p-2 space-y-1">
-            {offered.map((c, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => {
-                  // Written by `write`, now, rather than waiting for a save
-                  // of the form around it. Left in the browser, the import
-                  // went with the editor when it closed.
-                  write([
-                    ...rows,
-                    { name: c.name, phone: c.phones[0], email: c.emails[0], filed: c.from, contact_id: c.id },
-                  ])
-                  setOffered(null)
-                }}
-                className="w-full text-left text-xs px-1.5 py-1 rounded hover:bg-zinc-800/70 transition-colors"
-              >
-                <span className="text-zinc-200">{c.name}</span>
-                {c.title && <span className="text-zinc-400">{' · '}{c.title}</span>}
-                <span className="text-zinc-600">
-                  {' · '}{[...c.phones, ...c.emails].join(', ') || 'no number'}{' · from '}{c.from}
-                </span>
-                {c.note && <span className="block text-zinc-600 pl-1">{c.note}</span>}
-              </button>
-            ))}
-            <div className="flex items-center gap-3 px-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  write([...rows, { name: '' }])
-                  setOffered(null)
-                }}
-                className="text-xs text-zinc-400 hover:text-white transition-colors"
-              >
-                + Someone else
-              </button>
-              <button
-                type="button"
-                onClick={() => setOffered(null)}
-                className="text-xs text-zinc-600 hover:text-zinc-300 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+          <ContactOfferList
+            offered={offered}
+            onPick={(c) => {
+              // Written by `write`, now, rather than waiting for a save of
+              // the form around it. Left in the browser, the import went
+              // with the editor when it closed.
+              write([
+                ...rows,
+                { name: c.name, phone: c.phones[0], email: c.emails[0], filed: c.from, contact_id: c.id },
+              ])
+              setOffered(null)
+            }}
+            onBlank={() => {
+              write([...rows, { name: '' }])
+              setOffered(null)
+            }}
+            onCancel={() => setOffered(null)}
+            onChanged={() => void placeContactsFor(instanceId).then(setOffered).catch(() => setOffered(null))}
+          />
         )}
 
         {failed && <p className="text-xs text-pr-red">{failed}</p>}

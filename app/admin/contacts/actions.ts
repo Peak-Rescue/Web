@@ -89,7 +89,7 @@ export async function saveContact(
       list being edited is always one of them — you cannot file somebody out
       of the list you are standing in; the trash does that and says so. */
   homes?: string[]
-): Promise<{ error: string } | { id: string }> {
+): Promise<{ error: string } | { id: string; kept?: string[] }> {
   await requireAdminUser()
   const admin = createAdminClient()
 
@@ -104,6 +104,10 @@ export async function saveContact(
   }
 
   let id = contact.id
+  // What the book already held and went on holding. Named back to the caller
+  // rather than dropped: filing somebody whose job has changed used to look
+  // exactly like filing somebody whose job had not.
+  let kept: string[] | undefined
   if (id) {
     const { error } = await admin.from('contacts').update(row).eq('id', id)
     if (error) throw new Error(error.message)
@@ -113,7 +117,7 @@ export async function saveContact(
     // one of them.
     const { data: already } = await admin
       .from('contacts')
-      .select('id, phone, email')
+      .select('id, role, phone, email, note')
       .ilike('name', name)
     const match = (already ?? []).find(
       (c) =>
@@ -121,8 +125,33 @@ export async function saveContact(
         (row.email && c.email === row.email) ||
         (!row.phone && !row.email)
     )
-    if (match) id = match.id as string
-    else {
+    if (match) {
+      id = match.id as string
+      // A blank in the book is not an answer, so anything brought along
+      // fills it. A different answer is two people disagreeing about one
+      // fact, and the course copy is usually the thinner of the two — it is
+      // whatever somebody typed in a hurry — so the book keeps what it has
+      // and says so. Changing it is an edit, made where it can be seen.
+      const fill: Record<string, string> = {}
+      const differs: string[] = []
+      for (const [field, label] of [
+        ['role', 'job title'],
+        ['phone', 'number'],
+        ['email', 'address'],
+        ['note', 'note'],
+      ] as const) {
+        const mine = row[field]
+        const theirs = (match as Record<string, string | null>)[field]
+        if (!mine) continue
+        if (!theirs) fill[field] = mine
+        else if (theirs.trim().toLowerCase() !== mine.trim().toLowerCase()) differs.push(label)
+      }
+      if (Object.keys(fill).length) {
+        const { error } = await admin.from('contacts').update(fill).eq('id', id)
+        if (error) throw new Error(error.message)
+      }
+      if (differs.length) kept = differs
+    } else {
       const { data: made, error } = await admin.from('contacts').insert(row).select('id').single()
       if (error) throw new Error(error.message)
       id = made.id as string
@@ -161,7 +190,7 @@ export async function saveContact(
   revalidatePath('/admin/clients')
   revalidatePath('/admin/sites')
   revalidatePath('/admin/library')
-  return { id: id! }
+  return kept ? { id: id!, kept } : { id: id! }
 }
 
 /** Off this list, not off the planet. The person stays while anywhere else
