@@ -2,7 +2,13 @@ import { services, categoryMeta, type ServiceCategory } from './data/services'
 import { crewOrder } from '@/lib/staffing-roles'
 
 export type DateBlock = { starts_at: string; ends_at: string }
-export type OffDayRange = { off_date: string; end_date?: string | null }
+export type OffDayRange = {
+  off_date: string
+  end_date?: string | null
+  /** The crew travels on this break, so its days are paid travel days rather
+      than days off. Absent or false on a break they sit through. */
+  travel?: boolean | null
+}
 
 /** Every individual date a set of off-day rows covers, ranges expanded. */
 function offDates(offDays: OffDayRange[]): Set<string> {
@@ -150,7 +156,14 @@ export function courseScopeBullets(
 /** A break, normalised to two dates. The rows in the table say the same thing
     with a nullable end date. Whether the crew is paid through breaks is asked
     once for the whole course, not here — see courseDayCounts. */
-export type OffSpan = { from: string; to: string }
+export type OffSpan = {
+  from: string
+  to: string
+  /** The crew travels on this break — see instance_off_days.travel. Carried
+      through strokes and clamps so painting over a break's edge does not
+      quietly forget that its days are travel days. */
+  travel?: boolean
+}
 
 /** The day n days either side of a yyyy-mm-dd. UTC, so no break lands a day
     out west of Greenwich. */
@@ -191,6 +204,16 @@ export function strokeOffDays(
           {
             from: touched.reduce((m, b) => (b.from < m ? b.from : m), from),
             to: touched.reduce((m, b) => (b.to > m ? b.to : m), to),
+            // One break out of several keeps the answer the several gave. A
+            // stroke that lengthens a travel weekend means a longer trip, not
+            // a trip nobody takes any more — and losing the flag here would
+            // silently drop paid travel days out of the pay plan.
+            //
+            // Set only when true: everything that reads this treats absent and
+            // false as the same answer, so a key saying "not travel" on every
+            // ordinary break would be noise in the one shape these are
+            // compared by.
+            ...(touched.some((b) => b.travel) ? { travel: true as const } : {}),
           },
         ]
       })()
@@ -203,6 +226,37 @@ export function strokeOffDays(
       })
 
   return out.sort((a, b) => a.from.localeCompare(b.from))
+}
+
+/** Every Saturday–Sunday run strictly inside a course window.
+ *
+ *  A course that takes weekends off is six or seven clicks of the same gesture,
+ *  and a seven-week one is where that stops happening: the breaks get drawn for
+ *  the first fortnight and the rest of the course quietly claims to run through
+ *  August. So the run the calendar would be painted with is worked out here
+ *  instead.
+ *
+ *  Strictly inside, because an off-day on the first or last day of a course is
+ *  a course whose dates are wrong — the same rule addOffDay enforces. A course
+ *  that starts on a Saturday keeps that Saturday and the weekend is trimmed to
+ *  the Sunday; one that starts on a Sunday has no weekend there at all.
+ *
+ *  `travel` marks every span it returns, for the common case where the weekend
+ *  off is also the weekend somebody drives home. */
+export function weekendSpans(starts_at: string, ends_at: string, travel = false): OffSpan[] {
+  const first = dayShift(starts_at, 1)
+  const last = dayShift(ends_at, -1)
+  const out: OffSpan[] = []
+  for (let d = first; d <= last; d = dayShift(d, 1)) {
+    const wd = new Date(d + 'T00:00:00Z').getUTCDay()
+    if (wd !== 0 && wd !== 6) continue
+    const open = out[out.length - 1]
+    // Saturday into Sunday is one break; a lone Sunday at the start of the
+    // window, or a lone Saturday at the end, is its own.
+    if (open && open.to === dayShift(d, -1)) open.to = d
+    else out.push({ from: d, to: d, ...(travel ? { travel: true as const } : {}) })
+  }
+  return out
 }
 
 /** Breaks trimmed to a course window, for when the window moves under them.

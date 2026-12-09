@@ -91,6 +91,7 @@ export default function ActualsPanel({
   instanceId,
   actuals: loaded,
   fieldDates,
+  travelDates,
   seed,
   invoicedSuggestion,
   readers,
@@ -106,6 +107,12 @@ export default function ActualsPanel({
       re-price on the spot — including the overtime, which moves when a day
       moves into another week. */
   fieldDates: string[]
+  /** The dates of the breaks the crew travels on, so a trip home in week four
+      is paid against week four. Travel at the two ends of the course is still
+      a count on each person's own terms; this is the travel the course itself
+      knows about, and which week each of these falls in is what decides
+      whether its hours are straight or premium. */
+  travelDates: string[]
   /** The estimate, ready to be written in as the starting point — present
       only on a course that has a COA and has never been seeded or typed in.
       Written on open rather than offered behind a button: what the COA lists
@@ -185,10 +192,10 @@ export default function ActualsPanel({
   )
   const crew: PayPerson[] = loaded.payPeople.map((p) => ({ ...p, terms: terms[p.id] ?? p.terms }))
   const plan = useMemo(
-    () => payPlan(crew, fieldDates, loaded.paySettings),
+    () => payPlan(crew, fieldDates, travelDates, loaded.paySettings),
     // crew is rebuilt every render; the terms behind it are what change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [terms, fieldDates, loaded.payPeople, loaded.paySettings]
+    [terms, fieldDates, travelDates, loaded.payPeople, loaded.paySettings]
   )
 
   // The library's rates, plus any rate somebody on this course is already on
@@ -236,7 +243,7 @@ export default function ActualsPanel({
     if (!person) return
     const next = { ...(terms[personId] ?? person.terms), ...patch }
     setTerms((t) => ({ ...t, [personId]: next }))
-    const repriced = payForPerson({ ...person, terms: next }, fieldDates, loaded.paySettings)
+    const repriced = payForPerson({ ...person, terms: next }, fieldDates, travelDates, loaded.paySettings)
     schedule(`terms:${personId}`, async () => {
       const { removed, added } = await savePersonPayTerms(instanceId, personId, next, repriced.lines)
       if (removed.length === 0 && added.length === 0) return

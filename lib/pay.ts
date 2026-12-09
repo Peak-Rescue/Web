@@ -82,9 +82,33 @@ export type DayKind = 'field' | 'travel'
     the dates have to travel with it. */
 export type WorkDay = { date: string; kind: DayKind; hours: number }
 
-/** Travel days per course — one out, one back. The estimator prefills the
-    same two. */
+/** Travel days at the ends of a course — one out, one back. The estimator
+    prefills the same two. Trips taken during the course are not a count: see
+    courseTravelDates. */
 export const TRAVEL_DAYS = 2
+
+/** The dates of the breaks the crew travels on, ranges expanded.
+ *
+ *  Travel in the middle of a course cannot be a number. Which Sunday-to-
+ *  Saturday week a day falls in is what decides whether its hours are straight
+ *  or premium, and a count has to guess at that: `terms.travelDays` is placed
+ *  at the two ends of somebody's window, so on a seven-week course every one of
+ *  them landed in the first or last week, under the forty, where there was room
+ *  for it. On a course with a trip home every weekend that under-counted the
+ *  overtime by eighty hours.
+ *
+ *  So these come from the course's own breaks, which already have dates, and
+ *  carry one new fact each — instance_off_days.travel, "the crew travels on
+ *  this one". A break nobody travels on is still just a break. */
+export function courseTravelDates(offDays: OffDayRange[]): string[] {
+  const out: string[] = []
+  for (const o of offDays) {
+    if (!o.travel) continue
+    const last = o.end_date ?? o.off_date
+    for (let d = o.off_date; d <= last; d = dayShift(d, 1)) out.push(d)
+  }
+  return [...new Set(out)].sort()
+}
 
 /** What this course pays one person, and for which days. Every field is an
     exception: null means "the course's own answer", so a crew who all worked
@@ -134,8 +158,13 @@ export function courseFieldDates(
   if (!starts_at) return []
   const last = ends_at ?? starts_at
   if (course.breaks_paid === false) return courseDates(starts_at, last, offDays)
+  // Paid breaks are field days, with one exception: a break the crew travels
+  // on is a drive, not a day in the field. Those ten hours are owed either
+  // way, at the travel rate instead, so leaving them in here would pay them
+  // twice and at the wrong rate.
+  const travelling = new Set(courseTravelDates(offDays))
   const out: string[] = []
-  for (let d = starts_at; d <= last; d = dayShift(d, 1)) out.push(d)
+  for (let d = starts_at; d <= last; d = dayShift(d, 1)) if (!travelling.has(d)) out.push(d)
   return out
 }
 
@@ -150,6 +179,7 @@ export function courseFieldDates(
     the drive in as well, which is what decides the week it counts against. */
 export function personWorkDays(
   fieldDates: string[],
+  travelDates: string[],
   terms: PayTerms,
   settings: PaySettings
 ): WorkDay[] {
@@ -158,15 +188,39 @@ export function personWorkDays(
     (d) => (!terms.startsAt || d >= terms.startsAt) && (!terms.endsAt || d <= terms.endsAt)
   )
   if (mine.length === 0) return []
+  const first = mine[0]
+  const last = mine[mine.length - 1]
+
+  // A trip taken during the course costs this person a travel day only if they
+  // were here to take it: somebody who arrives in week four did not drive home
+  // in week two. Strictly between their first and last field day, because the
+  // journeys either side of those are what `travelDays` already counts.
+  const mid = travelDates.filter(
+    (d) =>
+      d > first &&
+      d < last &&
+      (!terms.startsAt || d >= terms.startsAt) &&
+      (!terms.endsAt || d <= terms.endsAt)
+  )
 
   const travel = terms.travelDays ?? TRAVEL_DAYS
   const before = Math.floor(travel / 2)
   const after = travel - before
   const days: WorkDay[] = []
-  for (let i = before; i >= 1; i--) days.push({ date: dayShift(mine[0], -i), kind: 'travel', hours })
+  for (let i = before; i >= 1; i--) days.push({ date: dayShift(first, -i), kind: 'travel', hours })
   for (const date of mine) days.push({ date, kind: 'field', hours })
-  for (let i = 1; i <= after; i++) days.push({ date: dayShift(mine[mine.length - 1], i), kind: 'travel', hours })
-  return days
+  for (const date of mid) days.push({ date, kind: 'travel', hours })
+  for (let i = 1; i <= after; i++) days.push({ date: dayShift(last, i), kind: 'travel', hours })
+
+  // Nobody works the same date twice. The end travel days are placed by count
+  // rather than by date, so a long enough count on a short enough course can
+  // reach a day already spoken for, and a day counted twice is twenty hours.
+  const seen = new Set<string>()
+  return days.filter((d) => {
+    if (seen.has(d.date)) return false
+    seen.add(d.date)
+    return true
+  })
 }
 
 /** The course's own shape, for the crew who worked all of it. */
@@ -175,7 +229,12 @@ export function courseWorkDays(
   offDays: OffDayRange[],
   settings: PaySettings
 ): WorkDay[] {
-  return personWorkDays(courseFieldDates(course, offDays), NO_TERMS, settings)
+  return personWorkDays(
+    courseFieldDates(course, offDays),
+    courseTravelDates(offDays),
+    NO_TERMS,
+    settings
+  )
 }
 
 /** The Sunday that starts the week a date falls in — the workweek ADP counts
@@ -275,8 +334,13 @@ export type PersonPlan = {
     travel overtime. A line per day would be twelve rows per person on a
     week-long course, all saying the same rate, and the pay list is read as a
     summary of what people were owed. */
-export function payForPerson(person: PayPerson, fieldDates: string[], settings: PaySettings): PersonPlan {
-  const days = personWorkDays(fieldDates, person.terms, settings)
+export function payForPerson(
+  person: PayPerson,
+  fieldDates: string[],
+  travelDates: string[],
+  settings: PaySettings
+): PersonPlan {
+  const days = personWorkDays(fieldDates, travelDates, person.terms, settings)
   // Nobody is paid twice for the same week. Where the days are not paid on
   // top, the hours are still counted and nothing is priced: an hour booked
   // against somebody whose salary already covered it is money the course
@@ -396,12 +460,19 @@ export type PayPlan = {
 /** What the whole crew is owed, person by person. Null when there is nothing
     to work it out from — no dates, or nobody staffed — because a plan for
     zero people is a $0 suggestion, and a suggestion of $0 reads as an answer.*/
-export function payPlan(people: PayPerson[], fieldDates: string[], settings: PaySettings): PayPlan | null {
+export function payPlan(
+  people: PayPerson[],
+  fieldDates: string[],
+  travelDates: string[],
+  settings: PaySettings
+): PayPlan | null {
   if (fieldDates.length === 0 || people.length === 0) return null
 
-  const plans = people.map((p) => payForPerson(p, fieldDates, settings))
+  const plans = people.map((p) => payForPerson(p, fieldDates, travelDates, settings))
   const fieldDays = fieldDates.length
-  const travelDays = TRAVEL_DAYS
+  // The ends, plus every break the course says the crew travels on — the shape
+  // for somebody who works all of it.
+  const travelDays = TRAVEL_DAYS + travelDates.length
   const overtimeHours = round2(plans.reduce((t, p) => t + p.overtimeHours, 0))
 
   return {

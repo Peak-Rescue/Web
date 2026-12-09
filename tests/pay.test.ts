@@ -80,7 +80,7 @@ describe('the workweek overtime is counted against', () => {
 })
 
 describe('what a non-exempt instructor earns on a week-long course', () => {
-  const plan = payForPerson(person(), FIELD_WEEK, SETTINGS)
+  const plan = payForPerson(person(), FIELD_WEEK, [], SETTINGS)
 
   it('pays the first 40 hours straight and the rest at time and a half', () => {
     // Sun travel 10 + Mon–Wed field 30 = the 40 straight hours. Thu and Fri
@@ -108,7 +108,7 @@ describe('what a non-exempt instructor earns on a week-long course', () => {
 
 describe('what an exempt instructor earns for the same week', () => {
   it('is straight time throughout — the premium is not theirs', () => {
-    const plan = payForPerson(person({ exempt: true }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ exempt: true }), FIELD_WEEK, [], SETTINGS)
     expect(plan.lines.map((l) => [l.kind, l.overtime, l.hours, l.amount])).toEqual([
       ['travel', false, 20, 400],
       ['field', false, 50, 2500],
@@ -120,15 +120,15 @@ describe('what an exempt instructor earns for the same week', () => {
 
 describe('a person on a lower hourly', () => {
   it('is priced at their own rate, premium and all', () => {
-    const plan = payForPerson(person({ terms: { fieldHourly: 25 } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { fieldHourly: 25 } }), FIELD_WEEK, [], SETTINGS)
     expect(plan.lines.filter((l) => l.kind === 'field').map((l) => l.hourly_rate)).toEqual([25, 37.5])
     expect(plan.total).toBe(2000) // 30 × 25 + 20 × 37.50 + 200 + 300
   })
 
   it('earns nothing in the field until somebody says what they are paid', () => {
-    const plan = payForPerson(person({ terms: { fieldHourly: null } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { fieldHourly: null } }), FIELD_WEEK, [], SETTINGS)
     expect(plan.lines.every((l) => l.kind === 'travel')).toBe(true)
-    expect(payPlan([person({ terms: { fieldHourly: null } })], FIELD_WEEK, SETTINGS)?.missingRates).toHaveLength(1)
+    expect(payPlan([person({ terms: { fieldHourly: null } })], FIELD_WEEK, [], SETTINGS)?.missingRates).toHaveLength(1)
   })
 })
 
@@ -138,7 +138,7 @@ describe('the 40 belongs to the week, not to the course', () => {
     // The Saturday is alone in its week, so all 10 of its hours are straight;
     // the new week then has its own 40 before anything is premium.
     const dates = courseFieldDates({ starts_at: '2026-09-13', ends_at: '2026-09-17', breaks_paid: true }, [])
-    const plan = payForPerson(person(), dates, SETTINGS)
+    const plan = payForPerson(person(), dates, [], SETTINGS)
     expect(plan.hours).toBe(70)
     expect(plan.overtimeHours).toBe(20) // 60 hours in the second week, not 70
   })
@@ -149,6 +149,7 @@ describe('the 40 belongs to the week, not to the course', () => {
     const plan = payForPerson(
       person({ terms: { travelDays: 0, hoursPerDay: 12 } }),
       ['2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17'],
+      [],
       SETTINGS
     )
     expect(plan.lines.map((l) => [l.overtime, l.hours, l.amount])).toEqual([
@@ -162,18 +163,18 @@ describe('somebody whose days are not paid on top', () => {
   it('costs the course nothing, hourly or not', () => {
     // Micah: salaried, and not paid for course days. An hour booked against
     // him is money the course never spent.
-    const plan = payForPerson(person({ paidForDays: false }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ paidForDays: false }), FIELD_WEEK, [], SETTINGS)
     expect(plan.lines).toEqual([])
     expect(plan.total).toBe(0)
     expect(plan.overtimeHours).toBe(0)
   })
 
   it('still has its hours counted, because what they worked is worth showing', () => {
-    expect(payForPerson(person({ paidForDays: false }), FIELD_WEEK, SETTINGS).hours).toBe(70)
+    expect(payForPerson(person({ paidForDays: false }), FIELD_WEEK, [], SETTINGS).hours).toBe(70)
   })
 
   it('is not somebody the panel should be asking a rate for', () => {
-    const plan = payPlan([person({ paidForDays: false, terms: { fieldHourly: null } })], FIELD_WEEK, SETTINGS)
+    const plan = payPlan([person({ paidForDays: false, terms: { fieldHourly: null } })], FIELD_WEEK, [], SETTINGS)
     expect(plan?.missingRates).toEqual([])
     expect(plan?.total).toBe(0)
   })
@@ -183,7 +184,7 @@ describe("somebody who worked their own days, not the course's", () => {
   it('shows up late and is paid from the day they arrived', () => {
     // Wednesday to Friday, and the drive in moves with them: their travel
     // day is the Tuesday, not the Sunday the rest of the crew flew.
-    const plan = payForPerson(person({ terms: { startsAt: '2026-09-16' } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { startsAt: '2026-09-16' } }), FIELD_WEEK, [], SETTINGS)
     expect([plan.fieldDays, plan.firstDay, plan.lastDay]).toEqual([3, '2026-09-16', '2026-09-18'])
     expect(plan.hours).toBe(50)
     // 50 hours in the one week: 40 straight, 10 premium.
@@ -191,9 +192,9 @@ describe("somebody who worked their own days, not the course's", () => {
   })
 
   it('leaves early, and the drive home comes with them', () => {
-    const plan = payForPerson(person({ terms: { endsAt: '2026-09-16' } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { endsAt: '2026-09-16' } }), FIELD_WEEK, [], SETTINGS)
     // The Saturday drive home becomes the Thursday one.
-    expect(personWorkDays(FIELD_WEEK, { ...NO_TERMS, endsAt: '2026-09-16' }, SETTINGS).at(-1)?.date)
+    expect(personWorkDays(FIELD_WEEK, [], { ...NO_TERMS, endsAt: '2026-09-16' }, SETTINGS).at(-1)?.date)
       .toBe('2026-09-17')
     expect(plan.lastDay).toBe('2026-09-16')
     expect(plan.travelDayCount).toBe(2)
@@ -201,18 +202,18 @@ describe("somebody who worked their own days, not the course's", () => {
   })
 
   it('is paid for the travel days they actually had', () => {
-    expect(payForPerson(person({ terms: { travelDays: 0 } }), FIELD_WEEK, SETTINGS).travelHours).toBe(0)
-    expect(payForPerson(person({ terms: { travelDays: 1 } }), FIELD_WEEK, SETTINGS).travelHours).toBe(10)
+    expect(payForPerson(person({ terms: { travelDays: 0 } }), FIELD_WEEK, [], SETTINGS).travelHours).toBe(0)
+    expect(payForPerson(person({ terms: { travelDays: 1 } }), FIELD_WEEK, [], SETTINGS).travelHours).toBe(10)
   })
 
   it('can have a day that is not ten hours, for the flight to another continent', () => {
-    const plan = payForPerson(person({ terms: { hoursPerDay: 16 } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { hoursPerDay: 16 } }), FIELD_WEEK, [], SETTINGS)
     expect(plan.hours).toBe(112) // 7 days × 16
     expect(plan.hoursPerDay).toBe(16)
   })
 
   it('earns nothing at all if none of the course was theirs', () => {
-    const plan = payForPerson(person({ terms: { startsAt: '2026-10-01' } }), FIELD_WEEK, SETTINGS)
+    const plan = payForPerson(person({ terms: { startsAt: '2026-10-01' } }), FIELD_WEEK, [], SETTINGS)
     expect([plan.lines, plan.hours, plan.total]).toEqual([[], 0, 0])
   })
 })
@@ -224,7 +225,7 @@ describe('the plan for the whole crew', () => {
     person({ id: 'i3', name: 'Micah Rush', exempt: true }),
     person({ id: 'i4', name: 'Sal Aried', paidForDays: false, terms: { fieldHourly: null } }),
   ]
-  const plan = payPlan(crew, FIELD_WEEK, SETTINGS)
+  const plan = payPlan(crew, FIELD_WEEK, [], SETTINGS)
 
   it('is one set of lines per person, and adds up to all of them', () => {
     expect(plan?.people.map((p) => p.total)).toEqual([3500, 2000, 2900, 0])
@@ -264,8 +265,8 @@ describe('the plan for the whole crew', () => {
   })
 
   it('has nothing to offer with no dates or nobody staffed', () => {
-    expect(payPlan(crew, [], SETTINGS)).toBeNull()
-    expect(payPlan([], FIELD_WEEK, SETTINGS)).toBeNull()
+    expect(payPlan(crew, [], [], SETTINGS)).toBeNull()
+    expect(payPlan([], FIELD_WEEK, [], SETTINGS)).toBeNull()
   })
 })
 

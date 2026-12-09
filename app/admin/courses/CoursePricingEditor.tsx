@@ -21,7 +21,7 @@ import PricingFold from '@/components/PricingFold'
 import GearQuotesSection, { type GearQuoteRow } from './GearQuotesSection'
 import { orderTotal, type GearOrderStatus } from '@/lib/gear-orders'
 import { actualsAreLive, estimateCostSeed } from '@/lib/actuals'
-import { courseFieldDates, payPlan } from '@/lib/pay'
+import { courseFieldDates, courseTravelDates, payPlan } from '@/lib/pay'
 import { loadActuals } from '@/lib/actuals-data'
 import { courseZone, todayIn } from '@/lib/course-clock'
 import { fmtMoney, round2 } from '@/lib/expenses'
@@ -116,7 +116,7 @@ export default async function CoursePricingEditor({
         .sort((a, b) => ((b.starts_at as string | null) ?? '').localeCompare((a.starts_at as string | null) ?? ''))
       return { data: rows }
     })(),
-    admin.from('instance_off_days').select('off_date, end_date').eq('instance_id', instanceId),
+    admin.from('instance_off_days').select('off_date, end_date, travel').eq('instance_id', instanceId),
     // Everything the actuals need, assembled by the one loader the emailed
     // page and the PDF also go through — as a single entry here so it still
     // rides in this page's existing round trip.
@@ -398,7 +398,10 @@ export default async function CoursePricingEditor({
     { starts_at: course.starts_at, ends_at: course.ends_at, breaks_paid: course.breaks_paid },
     offDayRows ?? []
   )
-  const plan = payPlan(actuals.payPeople, fieldDates, actuals.paySettings)
+  // The breaks the crew travels on, which are travel days in the week they
+  // actually fall in rather than two days bolted onto the ends of the course.
+  const travelDates = courseTravelDates(offDayRows ?? [])
+  const plan = payPlan(actuals.payPeople, fieldDates, travelDates, actuals.paySettings)
 
   // A rate marked as somebody's time is quoted at a padded number on purpose
   // — those lines are left to the pay section, which prices the same time at
@@ -619,6 +622,7 @@ export default async function CoursePricingEditor({
           instanceId={instanceId}
           actuals={actuals}
           fieldDates={fieldDates}
+          travelDates={travelDates}
           seed={actualsSeed}
           invoicedSuggestion={invoicedSuggestion}
           readers={(readerRows ?? []).map((r) => ({ id: r.id as string, name: r.name as string }))}

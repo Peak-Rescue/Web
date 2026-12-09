@@ -10,7 +10,7 @@ import { isValidRegion, venuePlaceLine } from '@/lib/regions'
 import { requireAdminUser, requireCourseStaff } from '@/lib/course-access'
 import { sendMail } from '@/lib/mailer'
 import { announcesChanges, dateChangeRecipients, emailAdminsNewCourse, notifyRoleChange } from '@/lib/course-notify'
-import { clampOffDays, dayShift, strokeOffDays, type OffSpan } from '@/lib/courses'
+import { clampOffDays, dayShift, strokeOffDays, weekendSpans, type OffSpan } from '@/lib/courses'
 import { todayHere } from '@/lib/course-clock'
 import { assertCustomCourseTagged, courseCapabilityCategories, CAPABILITY_ORDER } from '@/lib/capabilities'
 import { refuse, type ActionResult } from '@/lib/action-result'
@@ -25,15 +25,29 @@ const fmtLong = (d: string) =>
 
 // Off-day rows as spans, and back: the table stores a nullable end date, the
 // arithmetic wants two dates.
-function toSpans(rows: { off_date: string; end_date: string | null }[]): OffSpan[] {
-  return rows.map((o) => ({ from: o.off_date, to: o.end_date ?? o.off_date }))
+function toSpans(rows: { off_date: string; end_date: string | null; travel?: boolean | null }[]): OffSpan[] {
+  return rows.map((o) => ({
+    from: o.off_date,
+    to: o.end_date ?? o.off_date,
+    ...(o.travel ? { travel: true as const } : {}),
+  }))
 }
 
 function toRow(instance_id: string, b: OffSpan) {
-  return { instance_id, off_date: b.from, end_date: b.to === b.from ? null : b.to }
+  return {
+    instance_id,
+    off_date: b.from,
+    end_date: b.to === b.from ? null : b.to,
+    travel: Boolean(b.travel),
+  }
 }
 
-const sameSpan = (a: OffSpan, b: OffSpan) => a.from === b.from && a.to === b.to
+// Travel is part of what makes two spans the same break, so a stroke that
+// merged a travel weekend into a plain one rewrites the row rather than
+// leaving it claiming nobody drives that weekend. Nothing references an
+// off-day row, so losing its id costs only the delete button on screen.
+const sameSpan = (a: OffSpan, b: OffSpan) =>
+  a.from === b.from && a.to === b.to && Boolean(a.travel) === Boolean(b.travel)
 
 /** Make the stored breaks say what `next` says. Rows that already say one of
     those spans are left alone — their ids are what the list on the screen
@@ -42,7 +56,7 @@ const sameSpan = (a: OffSpan, b: OffSpan) => a.from === b.from && a.to === b.to
 async function applyOffDays(
   admin: ReturnType<typeof createAdminClient>,
   instanceId: string,
-  rows: { id: string; off_date: string; end_date: string | null }[],
+  rows: { id: string; off_date: string; end_date: string | null; travel?: boolean | null }[],
   next: OffSpan[]
 ) {
   const wanted = [...next]
@@ -721,7 +735,7 @@ export async function updateInstanceDates(
   if (starts_at && ends_at) {
     const { data: offs } = await admin
       .from('instance_off_days')
-      .select('id, off_date, end_date')
+      .select('id, off_date, end_date, travel')
       .eq('instance_id', id)
     if (offs && offs.length > 0) {
       await applyOffDays(admin, id, offs, clampOffDays(toSpans(offs), starts_at, ends_at))
@@ -934,6 +948,74 @@ export async function addOffDay(instanceId: string, formData: FormData) {
   revalidatePath(`/portal/${instanceId}`)
 }
 
+// Whether the crew travels on one particular break.
+//
+// Not a second copy of setBreaksPaid, which answers whether a break the crew
+// sits through is paid at all, once, for the course. This is where the travel
+// days are, and that genuinely differs break to break: the instructor drives
+// home on some weekends of a seven-week course and stays put on others. Which
+// week each of those falls in is what decides whether its hours are straight
+// or premium, so it cannot be a count — see migration 303.
+export async function setOffDayTravel(instanceId: string, offDayId: string, travel: boolean) {
+  await requireAdmin()
+
+  const { error } = await createAdminClient()
+    .from('instance_off_days')
+    .update({ travel })
+    .eq('id', offDayId)
+    .eq('instance_id', instanceId)
+
+  if (error) throw new Error(error.message)
+  revalidatePath(`/admin/courses/${instanceId}`)
+  revalidatePath(`/portal/${instanceId}`)
+}
+
+// Every weekend of the course, off, in one press.
+//
+// Six or seven strokes of the same gesture is where painting breaks stops
+// happening: the first fortnight gets drawn and the rest of a seven-week
+// course quietly claims to run through August. Added to the breaks already
+// there rather than replacing them, so a break somebody drew midweek survives.
+export async function paintWeekendsOff(
+  instanceId: string,
+  travel: boolean
+): Promise<{ clash: string | null }> {
+  await requireAdmin()
+  const admin = createAdminClient()
+
+  const { data: inst } = await admin
+    .from('course_instances')
+    .select('starts_at, ends_at')
+    .eq('id', instanceId)
+    .single()
+  if (!inst?.starts_at || !inst?.ends_at) {
+    throw new Error('Set the course start and end dates first — breaks are days inside that window')
+  }
+
+  const { data: rows } = await admin
+    .from('instance_off_days')
+    .select('id, off_date, end_date, travel')
+    .eq('instance_id', instanceId)
+
+  // Laid down one weekend at a time through the same stroke rule the painter
+  // uses, so a weekend that abuts a break already there merges with it instead
+  // of becoming a second row claiming the same days.
+  let next = toSpans(rows ?? [])
+  for (const w of weekendSpans(inst.starts_at, inst.ends_at, travel)) {
+    next = strokeOffDays(next, w.from, w.to, true)
+    if (travel) {
+      // strokeOffDays keeps travel when it swallows a travel span; a weekend
+      // landing on virgin days has nothing to inherit it from.
+      next = next.map((s) => (s.from <= w.from && s.to >= w.to ? { ...s, travel: true as const } : s))
+    }
+  }
+  await applyOffDays(admin, instanceId, rows ?? [], next)
+
+  revalidatePath(`/admin/courses/${instanceId}`)
+  revalidatePath(`/portal/${instanceId}`)
+  return { clash: await crewClashNotice(admin, instanceId) }
+}
+
 // One answer for the whole course: the crew stays over the weekend on the
 // clock, or they go home and are off it. Asked per break for a while, which
 // only ever produced the same answer written several times.
@@ -1014,7 +1096,7 @@ export async function paintOffDays(
 
   const { data: rows } = await admin
     .from('instance_off_days')
-    .select('id, off_date, end_date')
+    .select('id, off_date, end_date, travel')
     .eq('instance_id', instanceId)
 
   const next = strokeOffDays(toSpans(rows ?? []), from, to, paint)

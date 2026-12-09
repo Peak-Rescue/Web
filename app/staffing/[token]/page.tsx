@@ -8,7 +8,7 @@ import ResponseForm from './ResponseForm'
 import { courseZone, todayIn } from '@/lib/course-clock'
 import { slotsToStaff } from '@/lib/course-readiness'
 import { crewPlanOf, openSeats, reachableSeats, roleLabel, ROLE_TEXT, PRIMARY_LABEL } from '@/lib/staffing-roles'
-import { payForPerson, paySettingsFrom, courseFieldDates, NO_TERMS } from '@/lib/pay'
+import { payForPerson, paySettingsFrom, courseFieldDates, courseTravelDates, NO_TERMS } from '@/lib/pay'
 
 // Public, tokenized staffing-interest page — instructors land here from the
 // invite email to say whether they want to work the course.
@@ -61,7 +61,7 @@ export default async function StaffingInvitePage({
   const [{ data: inst }, { data: crew }] = await Promise.all([
     admin
       .from('course_instances')
-      .select('course_type, custom_title, client_name, location, region, starts_at, ends_at, status, instructor_slots, lead_slots, assist_slots, shadow_slots, course_category, custom_categories, breaks_paid, instance_off_days(off_date, end_date)')
+      .select('course_type, custom_title, client_name, location, region, starts_at, ends_at, status, instructor_slots, lead_slots, assist_slots, shadow_slots, course_category, custom_categories, breaks_paid, instance_off_days(off_date, end_date, travel)')
       .eq('id', invite.instance_id)
       .single(),
     admin
@@ -130,6 +130,11 @@ export default async function StaffingInvitePage({
   const paySettings = paySettingsFrom(
     ((orgRows ?? []) as { key: string; value: number }[]).map((o) => ({ key: o.key, value: o.value }))
   )
+  const offDayRows = (inst.instance_off_days ?? []) as {
+    off_date: string
+    end_date: string | null
+    travel: boolean | null
+  }[]
   const week =
     paidForDays && inst.starts_at
       ? payForPerson(
@@ -147,8 +152,12 @@ export default async function StaffingInvitePage({
           },
           courseFieldDates(
             { starts_at: inst.starts_at as string, ends_at: inst.ends_at as string | null, breaks_paid: inst.breaks_paid as boolean | null },
-            (inst.instance_off_days ?? []) as { off_date: string; end_date: string | null }[]
+            offDayRows
           ),
+          // A trip home mid-course is paid travel in the week it happens, and
+          // this page is the estimate somebody decides on, so it has to show
+          // the same shape the actuals will bill.
+          courseTravelDates(offDayRows),
           paySettings
         )
       : null

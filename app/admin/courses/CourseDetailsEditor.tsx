@@ -1,5 +1,6 @@
 import { updateInstanceDetails, applySessionToSeries, addOffDay, removeOffDay } from './actions'
 import AutoSaveForm from '@/components/AutoSaveForm'
+import OffDayTravelToggle from './OffDayTravelToggle'
 import TrashIcon from '@/components/TrashIcon'
 import InfoHint from '@/components/InfoHint'
 import { CourseTypeSelect } from './CourseTypeSelect'
@@ -13,7 +14,14 @@ import { computeBlocks, isSession } from '@/lib/courses'
 
 /** An off day as this screen needs it: the range for the arithmetic, and the
     id, because the list next to it removes them. */
-export type CourseOffDay = { id: string; off_date: string; end_date: string | null }
+export type CourseOffDay = {
+  id: string
+  off_date: string
+  end_date: string | null
+  /** The crew travels on this break — paid travel days in the week they fall
+      in, rather than days off. See migration 303. */
+  travel?: boolean | null
+}
 import { type CoursePOC } from '@/lib/contacts'
 import CoursePlaceContacts, { type PlaceContact } from '@/components/CoursePlaceContacts'
 import { type CourseOwner } from '@/lib/course-owner'
@@ -278,6 +286,15 @@ export default function CourseDetailsEditor({
                     <span className="text-sm">
                       {isRange ? `${fmt(o.off_date)} → ${fmt(o.end_date!)}` : fmt(o.off_date)}
                     </span>
+                    {/* Asked per break because the answer differs per break:
+                        a long course has weekends somebody drives home on and
+                        weekends they stay put, and which week a drive falls in
+                        is what decides whether its hours are premium. */}
+                    <OffDayTravelToggle
+                      instanceId={instanceId}
+                      offDayId={o.id}
+                      travel={Boolean(o.travel)}
+                    />
                   </div>
                   <form action={removeOffDayWithArgs}>
                     <button

@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { updateInstanceDates, paintOffDays, setBreaksPaid } from '@/app/admin/courses/actions'
-import { clampOffDays, strokeOffDays, type OffSpan } from '@/lib/courses'
+import { updateInstanceDates, paintOffDays, paintWeekendsOff, setBreaksPaid } from '@/app/admin/courses/actions'
+import { clampOffDays, strokeOffDays, weekendSpans, type OffSpan } from '@/lib/courses'
 import { useSteadyRefresh } from './useSteadyRefresh'
 import InfoHint from './InfoHint'
 import MonthJump from './MonthJump'
@@ -103,7 +103,7 @@ export default function CourseDatePainter({
   // browser's own clock would be the admin's, and an admin travelling is the
   // one person likely to open this on a different continent to the course.
   today: string
-  offDays?: { off_date: string; end_date: string | null }[]
+  offDays?: { off_date: string; end_date: string | null; travel?: boolean | null }[]
   /** Every other course on the books, for the overlay. Absent → no toggle. */
   others?: OtherCourse[]
 }) {
@@ -112,7 +112,11 @@ export default function CourseDatePainter({
 
   const fromProps = (): OffSpan[] =>
     offDays
-      .map((o) => ({ from: o.off_date, to: o.end_date ?? o.off_date }))
+      .map((o) => ({
+        from: o.off_date,
+        to: o.end_date ?? o.off_date,
+        ...(o.travel ? { travel: true as const } : {}),
+      }))
       .sort((a, b) => a.from.localeCompare(b.from))
 
   const [win, setWin] = useState<{ start: string | null; end: string | null }>({ start: startsAt, end: endsAt })
@@ -226,6 +230,27 @@ export default function CourseDatePainter({
     )
   }
 
+  // Every weekend of the course, off, in one press — and marked as travel,
+  // because a crew whose weekends are off is usually a crew going somewhere.
+  // Six strokes of the same gesture is where painting them by hand stops
+  // happening halfway through a long course.
+  function saveWeekends(travel: boolean) {
+    if (!instanceId || !win.start || !win.end) return
+    const before = breaks
+    let drawn = breaks
+    for (const w of weekendSpans(win.start, win.end, travel)) {
+      drawn = strokeOffDays(drawn, w.from, w.to, true)
+      if (travel) {
+        drawn = drawn.map((s) => (s.from <= w.from && s.to >= w.to ? { ...s, travel: true as const } : s))
+      }
+    }
+    setBreaks(drawn)
+    void run(
+      async () => { setClash((await paintWeekendsOff(instanceId, travel)).clash) },
+      () => setBreaks(before)
+    )
+  }
+
   // Pay is a fact about the course, not about a particular break: the crew
   // stays over the weekend on the clock, or they go home and are off it.
   function savePaid(next: boolean) {
@@ -247,6 +272,16 @@ export default function CourseDatePainter({
   const [stroke, setStroke] = useState<{ mode: 'window' | 'break'; from: string; to: string; paint: boolean } | null>(null)
   // The end a click put down, waiting for the click that says the other end.
   const [pending, setPending] = useState<string | null>(null)
+
+  // Weekends the course still runs through. What the button offers to take,
+  // and the reason it stops being offered: a course whose weekends are already
+  // breaks has nothing for it to do.
+  const weekendsToTake =
+    win.start && win.end
+      ? weekendSpans(win.start, win.end).filter(
+          (w) => !breaks.some((b) => b.from <= w.from && b.to >= w.to)
+        ).length
+      : 0
 
   const inWindow = (d: string) => Boolean(win.start && win.end && d >= win.start && d <= win.end)
   const isEdge = (d: string) => d === win.start || d === win.end
@@ -667,6 +702,25 @@ export default function CourseDatePainter({
             className="bg-zinc-800 border border-zinc-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-zinc-500"
           />
         </div>
+        {/* Only while there is a weekend left to take off: once they are all
+            breaks, the button has nothing to do and the question is answered.
+            A course inside one working week never sees it. */}
+        {!local && weekendsToTake > 0 && (
+          <div className="flex items-center gap-1.5 pb-2">
+            <button
+              type="button"
+              onClick={() => saveWeekends(true)}
+              disabled={saving}
+              className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 rounded text-sm font-medium transition-colors"
+            >
+              Weekends off
+            </button>
+            <InfoHint
+              below
+              text={`Takes ${weekendsToTake === 1 ? 'the remaining weekend' : `the ${weekendsToTake} remaining weekends`} out of the course and marks them as travel, so each one is paid as travel days in its own week. Untick Travel on any the crew actually sits through.`}
+            />
+          </div>
+        )}
         {breaks.length > 0 && (
           <label className="flex items-center gap-1.5 text-sm text-zinc-300 pb-2 cursor-pointer">
             <input
