@@ -9,7 +9,7 @@ import { syncCourseCalendar, removeCourseEvent } from '@/lib/google-calendar'
 import { isValidRegion, venuePlaceLine } from '@/lib/regions'
 import { requireAdminUser, requireCourseStaff } from '@/lib/course-access'
 import { sendMail } from '@/lib/mailer'
-import { announcesChanges, dateChangeRecipients, emailAdminsNewCourse, notifyRoleChange } from '@/lib/course-notify'
+import { announcesChanges, dateChangeRecipients, emailAdminsNewCourse, notifyRemoval, notifyRoleChange } from '@/lib/course-notify'
 import { clampOffDays, dayShift, strokeOffDays, weekendSpans, type OffSpan } from '@/lib/courses'
 import { todayHere } from '@/lib/course-clock'
 import { assertCustomCourseTagged, courseCapabilityCategories, CAPABILITY_ORDER } from '@/lib/capabilities'
@@ -2059,13 +2059,20 @@ export async function removeInstructor(instanceId: string, instructorId: string)
   await requireAdmin()
   const admin = createAdminClient()
 
-  const { error } = await admin
+  const { data: removed, error } = await admin
     .from('instance_instructors')
     .delete()
     .eq('instance_id', instanceId)
     .eq('instructor_id', instructorId)
+    .select('id')
 
   if (error) throw new Error(error.message)
+
+  // Told only if this click is the one that took them off — a second click,
+  // or a second admin, finds no row and stays quiet.
+  if ((removed ?? []).length > 0) {
+    after(() => notifyRemoval(admin, instanceId, instructorId))
+  }
 
   after(() => syncCourseCalendar(admin, instanceId))
 

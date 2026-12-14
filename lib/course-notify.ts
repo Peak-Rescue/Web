@@ -352,3 +352,58 @@ export async function notifyRoleChange(
     console.error('Role-change email failed:', e)
   }
 }
+
+/** Tells somebody they are no longer on a course.
+ *
+ *  Being put on a course has always sent a letter, and being taken off it sent
+ *  nothing: the course simply vanished from their portal and their calendar,
+ *  and they found out by noticing. Somebody who has turned down other work for
+ *  those days needs to hear it the same way they heard they had them.
+ *
+ *  Not for a cancelled course — the cancellation letter already said it — and
+ *  never for somebody stepping off a meeting themselves. Best-effort: the
+ *  removal stands either way. */
+export async function notifyRemoval(
+  admin: SupabaseClient,
+  instanceId: string,
+  instructorId: string
+) {
+  try {
+    if (!process.env.RESEND_API_KEY) return
+    const [{ data: instructor }, { data: inst }] = await Promise.all([
+      admin.from('instructors').select('name, email').eq('id', instructorId).single(),
+      admin
+        .from('course_instances')
+        .select('course_type, custom_title, client_name, location, starts_at, ends_at, status')
+        .eq('id', instanceId)
+        .single(),
+    ])
+    if (!instructor?.email || !inst || inst.status === 'cancelled') return
+
+    const { courseShortName } = await import('@/lib/courses')
+    const { sendMail } = await import('@/lib/mailer')
+    const courseName = courseShortName(inst.course_type, inst.custom_title)
+    const dates = inst.starts_at
+      ? `${inst.starts_at}${inst.ends_at && inst.ends_at !== inst.starts_at ? ` – ${inst.ends_at}` : ''}`
+      : 'dates TBD'
+
+    await sendMail({
+      from: 'Peak Rescue Portal <noreply@peak-rescue.com>',
+      to: [instructor.email],
+      subject: `You're no longer on ${courseName} (${dates})`,
+      text: [
+        `${instructor.name}, you have been taken off this course:`,
+        '',
+        `Course: ${courseName}${inst.client_name ? ` · ${inst.client_name}` : ''}`,
+        `Dates: ${dates}`,
+        inst.location ? `Location: ${inst.location}` : null,
+        '',
+        'It has been removed from your upcoming courses in the portal, and from your calendar.',
+        '',
+        'If that is not what you expected, reply and ask.',
+      ].filter((l): l is string => l !== null).join('\n'),
+    })
+  } catch (e) {
+    console.error('Removal email failed:', e)
+  }
+}
