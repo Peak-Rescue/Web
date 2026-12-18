@@ -13,6 +13,7 @@ import {
   subtreeIds,
   type ClientRow,
 } from '@/lib/clients'
+import { loadClientDesk, type ClientDesk } from '@/lib/client-desk'
 
 type Result =
   | { ok: true; id?: string }
@@ -57,6 +58,12 @@ async function resyncCalendars(admin: Admin, id: string) {
 // into something a person can act on.
 const nameTaken = (code: string | undefined) =>
   code === '23505' ? 'There is already one with that name here' : 'Something went wrong — please try again'
+
+/** The whole client list, for the side panel the course form opens it in. */
+export async function clientDesk(): Promise<ClientDesk & { me: string }> {
+  const { user, admin } = await requireAdminUser()
+  return { ...(await loadClientDesk(admin)), me: user.id }
+}
 
 /** A new sector, or a new client filed where it belongs. A client is always
     created somewhere: asking where at the moment it is made is what stops a

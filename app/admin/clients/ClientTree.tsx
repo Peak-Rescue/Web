@@ -2,7 +2,7 @@
 
 import ContactBook from '@/components/ContactBook'
 import { type BookContact } from '@/app/admin/contacts/actions'
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { btn } from '@/lib/ui'
 import {
@@ -37,6 +37,8 @@ export default function ClientTree({
   me,
   courseCounts,
   contactsByOwner,
+  focusId,
+  onChanged,
 }: {
   rows: ClientRow[]
   signoffs: Record<string, Signoff[]>
@@ -46,6 +48,12 @@ export default function ClientTree({
   /** How many courses point at each client. A client with courses is merged,
       never deleted, and the count says which is the real one of two. */
   courseCounts: Record<string, number>
+  /** A client to open on: scrolled to and marked, as when the list is opened
+      from a course. */
+  focusId?: string | null
+  /** Told after every change, for a host that holds the rows itself rather
+      than reading them from this page's server render. */
+  onChanged?: () => void
 }) {
   // Clients added in the last month carry a marker, so each new one gets seen
   // by an admin — the moment a duplicate is cheapest to catch.
@@ -59,6 +67,20 @@ export default function ClientTree({
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
   const router = useRouter()
+  const changed = useRef(onChanged)
+  useEffect(() => {
+    changed.current = onChanged
+  })
+  const refresh = useCallback(() => {
+    router.refresh()
+    changed.current?.()
+  }, [router])
+
+  // Opened on one client: brought into view once, when the list first shows.
+  useEffect(() => {
+    if (!focusId) return
+    document.querySelector(`[data-client="${focusId}"]`)?.scrollIntoView({ block: 'center' })
+  }, [focusId])
 
   // ── Drag ──────────────────────────────────────────────────────────────────
   // Pointer events, not the browser's drag-and-drop: that one decides for
@@ -137,7 +159,7 @@ export default function ClientTree({
       setError(null)
       start(async () => {
         const res = await moveClient(p.id, parentId)
-        if (res.ok) router.refresh()
+        if (res.ok) refresh()
         else if ('error' in res) setError(res.error)
       })
     }
@@ -149,7 +171,7 @@ export default function ClientTree({
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
     }
-  }, [router])
+  }, [refresh])
 
   function onRowPointerDown(id: string, ev: React.PointerEvent) {
     if (ev.button !== 0) return
@@ -180,7 +202,7 @@ export default function ClientTree({
       const res = await fn()
       if (res.ok) {
         setOpen(null)
-        router.refresh()
+        refresh()
       } else if ('error' in res) setError(res.error)
       after?.(res)
     })
@@ -221,7 +243,7 @@ export default function ClientTree({
             dragId ? 'cursor-grabbing' : 'cursor-grab hover:bg-zinc-900'
           } ${sector ? 'mt-4 border-b border-zinc-800 pb-2' : ''} ${isDragged ? 'opacity-40' : ''} ${
             isOver ? 'bg-teal-900/40 ring-1 ring-teal-500' : ''
-          }`}
+          } ${focusId === n.id && !isOver ? 'bg-zinc-800/70 ring-1 ring-zinc-600' : ''}`}
           style={{ paddingLeft: `${n.depth * 24 + 4}px` }}
         >
           <span data-handle className="w-3 text-zinc-600 select-none touch-none" aria-hidden>
@@ -415,7 +437,7 @@ export default function ClientTree({
             onUse={() => setOpen(null)}
             onAdded={() => {
               setOpen(null)
-              router.refresh()
+              refresh()
             }}
           />
         </div>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { btn } from '@/lib/ui'
 import {
   clientMatches,
@@ -9,6 +9,7 @@ import {
   type ClientRow,
 } from '@/lib/clients'
 import { addClient, learnAlias } from '@/app/admin/clients/actions'
+import ClientDeskPanel from '@/components/ClientDeskPanel'
 
 // Who a course is for, chosen from the client tree rather than typed.
 //
@@ -51,6 +52,25 @@ export default function ClientPicker({
   // by browsing, and cleared once a search finds something again.
   const [missed, setMissed] = useState('')
   const [at, setAt] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+
+  // The list as the side panel left it. A client merged away there takes its
+  // name along as an alias of the one it joined, and the course followed it in
+  // the database, so the picker follows it too.
+  const latest = useRef({ rows, selected })
+  useEffect(() => {
+    latest.current = { rows, selected }
+  })
+  const fromDesk = useCallback((next: ClientRow[]) => {
+    const { rows: prev, selected: was } = latest.current
+    if (was && !next.some((r) => r.id === was)) {
+      const old = prev.find((r) => r.id === was)?.name.trim().toLowerCase()
+      const into = old ? next.find((r) => r.aliases.some((a) => a.trim().toLowerCase() === old)) : undefined
+      setSelected(into ? into.id : null)
+      if (!into) setMode('search')
+    }
+    setRows(next)
+  }, [])
 
   // The teams under a client, shown wherever that client is offered: a unit
   // with teams is a choice that can go one step finer, and a client picked
@@ -124,6 +144,9 @@ export default function ClientPicker({
           <span className="text-sm text-white">{row?.name ?? 'Unknown client'}</span>
           {row && <span className="text-xs text-zinc-500">{clientPath(rows, row.id)}</span>}
           <span className="ml-auto flex gap-3">
+            <button type="button" className={btn.quiet} onClick={() => setEditing(true)}>
+              Edit client
+            </button>
             <button type="button" className={btn.quiet} onClick={() => setMode('search')}>
               Change
             </button>
@@ -284,8 +307,9 @@ export default function ClientPicker({
   return (
     <div>
       <input ref={field} type="hidden" name={name} value={selected ?? ''} />
-      <div onInput={quiet} onChange={quiet}>
+      <div onInput={quiet} onChange={quiet} onSubmit={quiet} onKeyDown={editing ? quiet : undefined}>
         {body()}
+        {editing && <ClientDeskPanel focusId={selected} onClose={() => setEditing(false)} onRows={fromDesk} />}
       </div>
     </div>
   )
