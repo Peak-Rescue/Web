@@ -1,7 +1,6 @@
 'use client'
 
 import { useRef, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import {
   addTask,
@@ -72,10 +71,14 @@ export default function CourseTasksPanel({
   completedOpen?: boolean
   canFileToLibrary?: boolean
 }) {
-  const router = useRouter()
   const [isPending, startTransition] = useTransition()
-  const [busyId, setBusyId] = useState<string | null>(null)
+  // Tasks with a save in flight. A set, so one finishing doesn't unlock
+  // another that is still saving.
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
+  const isBusy = (id: string) => busyIds.has(id)
   const [adding, setAdding] = useState(false)
+  const addingRef = useRef(adding)
+  addingRef.current = adding
   const [picking, setPicking] = useState(false)
   // Suggestion id -> assignee profile id ('' = checked but nobody picked yet)
   const [picks, setPicks] = useState<Record<string, string>>({})
@@ -85,7 +88,9 @@ export default function CourseTasksPanel({
   // Attachments chosen on the creation form, held until there is a task id.
   const [newDocs, setNewDocs] = useState<{ file: File; name: string }[]>([])
   const [newLinks, setNewLinks] = useState<{ url: string; name: string }[]>([])
-  const [creatingTask, setCreatingTask] = useState(false)
+  // Titles of tasks whose save is still in flight, shown as placeholder rows.
+  const [savingTitles, setSavingTitles] = useState<{ key: number; title: string }[]>([])
+  const saveKey = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [openDetailsId, setOpenDetailsId] = useState<string | null>(null)
   const [notesDraft, setNotesDraft] = useState('')
@@ -114,7 +119,6 @@ export default function CourseTasksPanel({
       if (seq === notesSeq.current) {
         dirtyNotes.current = null
         setNotesStatus('saved')
-        router.refresh()
       }
     } catch {
       if (seq === notesSeq.current) setNotesStatus('error')
@@ -239,15 +243,22 @@ export default function CourseTasksPanel({
 
   function run(fn: () => Promise<void>, id?: string) {
     setError(null)
-    if (id) setBusyId(id)
+    if (id) setBusyIds((prev) => new Set(prev).add(id))
+    // Every task action revalidates, and the action's own response carries
+    // the re-rendered page, so no router.refresh() (that was a second full
+    // page load on every click).
     startTransition(async () => {
       try {
         await fn()
-        router.refresh()
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Something went wrong')
       } finally {
-        setBusyId(null)
+        if (id)
+          setBusyIds((prev) => {
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
       }
     })
   }
@@ -295,7 +306,6 @@ export default function CourseTasksPanel({
     try {
       await uploadDocs(taskId, items)
       setPendingDocs(null)
-      router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Document upload failed')
     } finally {
@@ -316,7 +326,6 @@ export default function CourseTasksPanel({
     try {
       await addTaskDocLink(instanceId, taskId, url, name)
       setLinkTaskId(null)
-      router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add link')
     } finally {
@@ -326,31 +335,54 @@ export default function CourseTasksPanel({
 
   // Create, then file what was chosen alongside it. The task is saved before
   // the attachments, so a failed upload leaves the task rather than losing it.
-  async function createTask() {
+  //
+  // The form is read and cleared the moment Add is pressed, not when the save
+  // lands: a save takes a page render, and clearing on landing wiped whatever
+  // the next task had been typed into the form meanwhile.
+  function createTask() {
     const title = newTitle.trim()
     if (!title) return
-    setCreatingTask(true)
+    const draft = { title, assignees: newAssignees, notes: newNotes, docs: newDocs, links: newLinks }
+    const key = ++saveKey.current
+    setNewTitle('')
+    setNewAssignees([])
+    setNewNotes('')
+    setNewDocs([])
+    setNewLinks([])
+    setAdding(false)
     setError(null)
-    try {
-      const taskId = await addTask(instanceId, {
-        title,
-        assignees: newAssignees,
-        notes: newNotes || null,
-      })
-      if (newDocs.length > 0) await uploadDocs(taskId, newDocs)
-      for (const l of newLinks) await addTaskDocLink(instanceId, taskId, l.url, l.name)
-      setNewTitle('')
-      setNewAssignees([])
-      setNewNotes('')
-      setNewDocs([])
-      setNewLinks([])
-      setAdding(false)
-      router.refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add the task')
-    } finally {
-      setCreatingTask(false)
-    }
+    setSavingTitles((prev) => [...prev, { key, title }])
+    void (async () => {
+      let taskId: string | null = null
+      try {
+        taskId = await addTask(instanceId, {
+          title: draft.title,
+          assignees: draft.assignees,
+          notes: draft.notes || null,
+        })
+        if (draft.docs.length > 0) await uploadDocs(taskId, draft.docs)
+        for (const l of draft.links) await addTaskDocLink(instanceId, taskId, l.url, l.name)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'unknown error'
+        if (taskId) {
+          // The task is there; only an attachment failed.
+          setError(`"${draft.title}" was added, but an attachment failed: ${msg}`)
+        } else {
+          setError(`Could not add "${draft.title}": ${msg}`)
+          // Put it back for another try, unless the form is already in use.
+          if (!addingRef.current) {
+            setNewTitle(draft.title)
+            setNewAssignees(draft.assignees)
+            setNewNotes(draft.notes)
+            setNewDocs(draft.docs)
+            setNewLinks(draft.links)
+            setAdding(true)
+          }
+        }
+      } finally {
+        setSavingTitles((prev) => prev.filter((s) => s.key !== key))
+      }
+    })()
   }
 
   function toggleDetails(t: CourseTask) {
@@ -394,7 +426,7 @@ export default function CourseTasksPanel({
         <input
           type="checkbox"
           checked={isDone}
-          disabled={!canToggle || busyId === t.id}
+          disabled={!canToggle || isBusy(t.id)}
           onChange={(e) => run(() => setTaskStatus(instanceId, t.id, e.target.checked), t.id)}
           className="accent-teal-600 size-4 shrink-0 disabled:opacity-40"
         />
@@ -435,7 +467,7 @@ export default function CourseTasksPanel({
             onClick={() => {
               if (confirm(`Delete task "${t.title}"?`)) run(() => deleteTask(instanceId, t.id), t.id)
             }}
-            disabled={busyId === t.id}
+            disabled={isBusy(t.id)}
             className="text-xs text-zinc-600 hover:text-pr-red-light transition-colors shrink-0"
           >
             <TrashIcon />
@@ -450,7 +482,7 @@ export default function CourseTasksPanel({
               {assigneeEditor(
                 t.assignees.map((a) => a.id),
                 (next) => run(() => setTaskAssignees(instanceId, t.id, next), t.id),
-                busyId === t.id
+                isBusy(t.id)
               )}
             </div>
           ) : (
@@ -520,7 +552,7 @@ export default function CourseTasksPanel({
                 {canFileToLibrary && !inLibrary(t) && (
                   <button
                     onClick={() => setFiling({ taskId: t.id, title: t.title, defaultLine: false })}
-                    disabled={busyId === t.id || filing?.taskId === t.id}
+                    disabled={isBusy(t.id) || filing?.taskId === t.id}
                     className="ml-auto text-xs text-zinc-500 hover:text-zinc-300 transition-colors disabled:opacity-50"
                   >
                     Save as suggestion
@@ -571,14 +603,14 @@ export default function CourseTasksPanel({
                         setFiling(null)
                       }, t.id)
                     }}
-                    disabled={busyId === t.id || !filing.title.trim()}
+                    disabled={isBusy(t.id) || !filing.title.trim()}
                     className="px-3 py-1.5 bg-pr-red hover:bg-pr-red-dark text-white rounded text-sm font-medium transition-colors disabled:opacity-50"
                   >
-                    {busyId === t.id ? 'Filing…' : 'File'}
+                    {isBusy(t.id) ? 'Filing…' : 'File'}
                   </button>
                   <button
                     onClick={() => setFiling(null)}
-                    disabled={busyId === t.id}
+                    disabled={isBusy(t.id)}
                     className="px-3 py-1.5 text-zinc-400 hover:text-zinc-200 text-sm disabled:opacity-50"
                   >
                     Cancel
@@ -612,7 +644,12 @@ export default function CourseTasksPanel({
       />
       <div className="bg-zinc-900 rounded-lg border border-zinc-800 divide-y divide-zinc-800">
         {open.map((t) => renderTaskRow(t))}
-        {open.length === 0 && (
+        {savingTitles.map((s) => (
+          <p key={s.key} className="px-4 py-3 text-sm text-zinc-500 italic">
+            {s.title} <span className="text-xs not-italic">· saving…</span>
+          </p>
+        ))}
+        {open.length === 0 && savingTitles.length === 0 && (
           <p className="px-4 py-3 text-sm text-zinc-500">
             {tasks.length === 0 ? 'No tasks yet.' : 'All tasks done ✓'}
           </p>
@@ -646,7 +683,7 @@ export default function CourseTasksPanel({
               </div>
               <div className="w-full">
                 <label className="block text-xs text-zinc-500 mb-1">Assign to</label>
-                {assigneeEditor(newAssignees, setNewAssignees, creatingTask)}
+                {assigneeEditor(newAssignees, setNewAssignees)}
               </div>
               <div className="w-full">
                 <label className="block text-xs text-zinc-500 mb-1">Notes (optional)</label>
@@ -690,25 +727,23 @@ export default function CourseTasksPanel({
                     docTaskRef.current = NEW_TASK
                     docInputRef.current?.click()
                   }}
-                  disabled={creatingTask}
                   className="inline-flex items-center gap-1 px-2 py-1 border border-dashed border-zinc-700 hover:border-zinc-500 text-zinc-400 hover:text-zinc-200 rounded text-xs transition-colors disabled:opacity-50"
                 >
                   + Attach document
                 </button>
                 <button
                   onClick={() => setLinkTaskId(NEW_TASK)}
-                  disabled={creatingTask}
                   className="inline-flex items-center gap-1 px-2 py-1 border border-dashed border-zinc-700 hover:border-zinc-500 text-zinc-400 hover:text-zinc-200 rounded text-xs transition-colors disabled:opacity-50"
                 >
                   + Add link
                 </button>
               </div>
               <button
-                onClick={() => void createTask()}
-                disabled={creatingTask || isPending || !newTitle.trim()}
+                onClick={createTask}
+                disabled={!newTitle.trim()}
                 className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark text-white rounded text-sm font-medium transition-colors disabled:opacity-50"
               >
-                {creatingTask ? 'Adding…' : 'Add'}
+                Add
               </button>
               <button
                 onClick={() => {
@@ -716,7 +751,6 @@ export default function CourseTasksPanel({
                   setNewDocs([])
                   setNewLinks([])
                 }}
-                disabled={creatingTask}
                 className="px-3 py-2 text-zinc-400 hover:text-zinc-200 text-sm disabled:opacity-50"
               >
                 Cancel
