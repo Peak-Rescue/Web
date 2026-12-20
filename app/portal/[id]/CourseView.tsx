@@ -476,6 +476,9 @@ export default async function CourseView({
   // left is who is on it, where to be, and what it paid. Everything this
   // switches off is switched off because filling it in would be a question
   // nobody on a job has an answer to.
+  // Students never see who the course is for. The client is often a unit,
+  // and a student signing up does not want their name tied to it on screen.
+  const headerClient = showTasks ? (inst.client_name as string | null) : null
   const jobNotCourse = isJob(inst.course_type as string, inst.job as boolean | null)
   // Nearly every section below is shown to staff while it is still empty,
   // because an empty section is where its first contents get added. A staff
@@ -1652,10 +1655,10 @@ export default async function CourseView({
               so triangulating a course meant scanning three places for three
               small greys. The labels went with them — a client, a place and a
               date range do not need to be told apart. */}
-          {(inst.client_name || inst.location || blocks.length > 0) && (
+          {(headerClient || inst.location || blocks.length > 0) && (
             <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-base text-zinc-300">
-              {inst.client_name && <span>{inst.client_name}</span>}
-              {inst.client_name && (inst.location || blocks.length > 0) && <span className="text-zinc-700">·</span>}
+              {headerClient && <span>{headerClient}</span>}
+              {headerClient && (inst.location || blocks.length > 0) && <span className="text-zinc-700">·</span>}
               {inst.location && <span>{inst.location}</span>}
               {inst.location && blocks.length > 0 && <span className="text-zinc-700">·</span>}
               {blocks.length > 0 && (

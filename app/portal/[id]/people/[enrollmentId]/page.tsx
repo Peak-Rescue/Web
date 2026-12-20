@@ -84,7 +84,7 @@ export default async function CoursePersonPage({
 
         <h1 className="text-3xl font-bold">{person.name}</h1>
         <p className="text-sm text-zinc-500 mt-1">
-          {inst ? courseSubtitle(inst) : null}
+          {inst ? courseSubtitle(inst, { showClient: true }) : null}
           {person.enrolledAt && ` · enrolled ${longDate(person.enrolledAt)}`}
         </p>
 

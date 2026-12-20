@@ -58,13 +58,14 @@ export async function viewerIsAdmin(admin: SupabaseClient): Promise<boolean> {
 }
 
 // The line under the title on a printed handout: dates, then where, then who
-// it's for. A template has no course behind it, so it gets nothing.
+// it's for. A template has no course behind it, so it gets nothing. Who it's
+// for is staff-only: a student's copy leaves the client (often a unit) off.
 export function courseSubtitle(inst: {
   starts_at: string | null
   ends_at: string | null
   location: string | null
   client_name: string | null
-}): string | null {
+}, opts: { showClient: boolean }): string | null {
   const fmt = (d: string) =>
     new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
   const dates = inst.starts_at
@@ -72,7 +73,7 @@ export function courseSubtitle(inst: {
       ? `${fmt(inst.starts_at)} – ${fmt(inst.ends_at)}`
       : fmt(inst.starts_at)
     : null
-  return [dates, inst.location, inst.client_name].filter(Boolean).join('  ·  ') || null
+  return [dates, inst.location, opts.showClient ? inst.client_name : null].filter(Boolean).join('  ·  ') || null
 }
 
 // The gate for anything the team writes onto a course from the portal: an

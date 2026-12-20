@@ -37,7 +37,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       .single()
     if (!inst) return new Response('Not found', { status: 404 })
     courseTitle = courseDisplayName(inst.course_type, inst.custom_title)
-    subtitle = courseSubtitle(inst)
+    subtitle = courseSubtitle(inst, { showClient: true })
   } else if (order.client_id) {
     const { data: clients } = await admin.from('clients').select(CLIENT_COLUMNS)
     subtitle = clientLabel((clients ?? []) as ClientRow[], order.client_id) || null

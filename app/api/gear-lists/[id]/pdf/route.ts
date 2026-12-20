@@ -63,7 +63,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       .single()
     if (inst) {
       courseTitle = courseDisplayName(inst.course_type, inst.custom_title)
-      subtitle = courseSubtitle(inst)
+      subtitle = courseSubtitle(inst, { showClient: isStaff })
       // The list's own headcount if it carries one, the course's otherwise —
       // the same question the editor and the portal ask, so the sheet cannot
       // print a different amount of gear from the screen it was printed off.

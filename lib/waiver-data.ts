@@ -268,7 +268,7 @@ export async function loadWaiverPdfData(
 
   return {
     courseTitle: courseDisplayName(inst.course_type, inst.custom_title),
-    courseSubtitle: courseSubtitle(inst),
+    courseSubtitle: courseSubtitle(inst, { showClient: false }),
     templateName: template?.name ?? 'Liability waiver',
     version: version.version,
     body: version.body as WaiverBody,
@@ -493,7 +493,7 @@ export async function resolvePublicWaiverToken(
     target: {
       instanceId: course.id,
       courseTitle: courseDisplayName(course.course_type, course.custom_title),
-      courseSubtitle: courseSubtitle(course),
+      courseSubtitle: courseSubtitle(course, { showClient: false }),
       templateName: waiver.templateName,
       body: waiver.body,
       versionId: waiver.versionId,

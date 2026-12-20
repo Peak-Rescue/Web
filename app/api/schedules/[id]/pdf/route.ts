@@ -45,7 +45,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   let courseTitle = sched.name
   let subtitle: string | null = null
   if (sched.instance_id) {
-    const { allowed } = await courseAccess(admin, user.id, sched.instance_id)
+    const { allowed, isStaff } = await courseAccess(admin, user.id, sched.instance_id)
     if (!allowed) return new Response('Not found', { status: 404 })
 
     const { data: inst } = await admin
@@ -55,7 +55,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       .single()
     if (inst) {
       courseTitle = courseDisplayName(inst.course_type, inst.custom_title)
-      subtitle = courseSubtitle(inst)
+      subtitle = courseSubtitle(inst, { showClient: isStaff })
     }
   } else if (!(await isAdmin(admin, user.id))) {
     return new Response('Not found', { status: 404 })

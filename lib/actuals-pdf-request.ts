@@ -43,7 +43,7 @@ export async function actualsPdfResponse(instanceId: string): Promise<Response> 
 
   const bytes = await generateActualsPdf({
     courseTitle: courseDisplayName(inst.course_type, inst.custom_title),
-    courseSubtitle: courseSubtitle(inst),
+    courseSubtitle: courseSubtitle(inst, { showClient: true }),
     actuals,
     acceptedQuote: accepted ? { seq: accepted.quote_seq as number, total: Number(accepted.total) } : null,
     generatedOn: todayHere(),
