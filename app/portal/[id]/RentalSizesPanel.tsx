@@ -38,6 +38,8 @@ export default function RentalSizesPanel({
   const [pending, startTransition] = useTransition()
   const [confirming, setConfirming] = useState(false)
   const [result, setResult] = useState<string | null>(null)
+  const [subject, setSubject] = useState(preview?.subject ?? '')
+  const [text, setText] = useState(preview?.text ?? '')
 
   if (!on) {
     if (!canEdit) return null
@@ -60,7 +62,7 @@ export default function RentalSizesPanel({
   function send() {
     startTransition(async () => {
       try {
-        const { sent, failed, noEmail } = await sendRentalSizeAsk(instanceId)
+        const { sent, failed, noEmail } = await sendRentalSizeAsk(instanceId, { subject, text })
         setResult([
           `Sent to ${sent}`,
           failed ? `${failed} failed` : '',
@@ -165,11 +167,32 @@ export default function RentalSizesPanel({
             </ul>
             {preview && (
               <div className="mb-5">
-                <p className="text-xs text-zinc-400 mb-1">The letter — each person gets their own first name</p>
-                <p className="text-xs text-zinc-300 mb-2">{`Subject: ${preview.subject}`}</p>
-                <pre className="text-[11px] leading-relaxed text-zinc-400 bg-zinc-950 border border-zinc-800 rounded p-3 whitespace-pre-wrap">
-                  {preview.text}
-                </pre>
+                <p className="text-xs text-zinc-400 mb-1">The letter — {'{first name}'} becomes each person’s own first name</p>
+                <label className="block text-[11px] text-zinc-500 mb-1">Subject</label>
+                <input
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="w-full mb-3 px-3 py-2 text-sm bg-zinc-950 border border-zinc-800 rounded text-zinc-200 focus:outline-none focus:border-zinc-600"
+                />
+                <label className="block text-[11px] text-zinc-500 mb-1">Message</label>
+                <textarea
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  rows={10}
+                  className="w-full px-3 py-2 text-xs leading-relaxed bg-zinc-950 border border-zinc-800 rounded text-zinc-200 focus:outline-none focus:border-zinc-600"
+                />
+                {preview.text !== text && (
+                  <button
+                    type="button"
+                    onClick={() => { setSubject(preview.subject); setText(preview.text) }}
+                    className="mt-1 text-[11px] text-zinc-500 hover:text-zinc-300 underline"
+                  >
+                    Back to the original
+                  </button>
+                )}
+                {!text.includes(`/portal/${instanceId}`) && (
+                  <p className="mt-1 text-[11px] text-amber-300/80">The link to the course is gone — they won’t have a way in.</p>
+                )}
               </div>
             )}
             <div className="flex items-center justify-end gap-3">
@@ -184,7 +207,7 @@ export default function RentalSizesPanel({
               <button
                 type="button"
                 onClick={send}
-                disabled={pending}
+                disabled={pending || !subject.trim() || !text.trim()}
                 className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
               >
                 {pending ? 'Sending…' : `Send to ${missing.filter((p) => p.email).length}`}

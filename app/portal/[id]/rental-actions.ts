@@ -88,8 +88,14 @@ export async function setAsksRentalSizes(instanceId: string, on: boolean): Promi
 
 /** Emails everyone on the course who hasn't given their sizes yet. Every send
     is logged, so the panel can say when each person was last asked. */
-export async function sendRentalSizeAsk(instanceId: string): Promise<{ sent: number; failed: number; noEmail: number }> {
+export async function sendRentalSizeAsk(
+  instanceId: string,
+  letter?: { subject: string; text: string }
+): Promise<{ sent: number; failed: number; noEmail: number }> {
   const { admin } = await requireCourseStaff(instanceId)
+  const subject = letter?.subject.trim().slice(0, 200)
+  const body = letter?.text.trim().slice(0, 5000)
+  if (letter && (!subject || !body)) throw new Error('The letter needs a subject and a message.')
   const { data: inst } = await admin
     .from('course_instances')
     .select('course_type, custom_title, asks_rental_sizes')
@@ -103,12 +109,16 @@ export async function sendRentalSizeAsk(instanceId: string): Promise<{ sent: num
   let sent = 0, failed = 0, noEmail = 0
   for (const p of people) {
     if (!p.email) { noEmail++; continue }
-    const { subject, text } = rentalAskEmail(p.name.split(' ')[0] || 'there', courseName, instanceId)
+    const firstName = p.name.split(' ')[0] || 'there'
+    // An edited letter is a template: {first name} becomes each reader's own.
+    const mail = subject && body
+      ? { subject, text: body.replaceAll('{first name}', firstName) }
+      : rentalAskEmail(firstName, courseName, instanceId)
     const { error } = await sendMail({
       from: 'Peak Rescue Portal <noreply@peak-rescue.com>',
       to: [p.email],
-      subject,
-      text,
+      subject: mail.subject,
+      text: mail.text,
     })
     if (error) {
       console.error(`Rental sizes ask to ${p.email} failed:`, error)
