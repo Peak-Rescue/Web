@@ -60,6 +60,7 @@ import ScheduleDayCard from '@/app/admin/schedules/ScheduleDayCard'
 import { DayOrder, DayPosition } from '@/app/admin/schedules/DayOrder'
 import type { ScheduleDay as EditableDay } from '@/app/admin/schedules/types'
 import WaiverPanel from './WaiverPanel'
+import RentalSizesSection from './RentalSizesSection'
 import WaiverQrPanel, { type WaiverQr } from '@/components/WaiverQrPanel'
 import UnmatchedWaivers from '@/components/UnmatchedWaivers'
 import { loadUnmatchedWaivers } from '@/lib/waiver-data'
@@ -395,7 +396,7 @@ export default async function CourseView({
   const [{ data: inst }, { data: offDays }, { data: modules }, { data: instructors }, taskRows, { data: peopleRows }, { data: templateRows }, { data: courseDocRows }, { data: taskDocRows }, { data: mapRows }, { data: resourceRows }, { data: linkRows }, { data: updateRows }, { data: enrollmentRows }, { data: messageRows }] =
     await Promise.all([
       admin.from('course_instances')
-        .select('course_type, custom_title, status, location, client_name, client_id, notes, ref_number, starts_at, ends_at, meeting_date, meeting_announced_dates, meeting_point, meeting_time, meeting_links, meeting_attachments, intro, custom_categories, contacts, max_students, instructor_slots, lead_slots, assist_slots, shadow_slots, course_category, internal, invite_token, invite_expires_at, hero_image, hero_position, hero_scale, venue_id, region, place_contacts, waiver_template_id, waiver_token, waiver_token_expires_at, breaks_paid, owner_id, billing_quote_id, start_time, end_time, video_url, all_staff, series_id, job, dates_announced_starts_at, dates_announced_ends_at')
+        .select('course_type, custom_title, status, location, client_name, client_id, notes, ref_number, starts_at, ends_at, meeting_date, meeting_announced_dates, meeting_point, meeting_time, meeting_links, meeting_attachments, intro, custom_categories, contacts, max_students, instructor_slots, lead_slots, assist_slots, shadow_slots, course_category, internal, invite_token, invite_expires_at, hero_image, hero_position, hero_scale, venue_id, region, place_contacts, waiver_template_id, waiver_token, waiver_token_expires_at, breaks_paid, owner_id, billing_quote_id, start_time, end_time, video_url, all_staff, series_id, job, dates_announced_starts_at, dates_announced_ends_at, asks_rental_sizes')
         .eq('id', id)
         .single(),
       admin.from('instance_off_days')
@@ -2190,6 +2191,15 @@ export default async function CourseView({
                   </div>
                 </div>
               )}
+              <RentalSizesSection
+                instanceId={id}
+                userId={userId}
+                asks={Boolean(inst.asks_rental_sizes)}
+                showTasks={showTasks}
+                staffCanEdit={staffCanEdit}
+                courseType={inst.course_type as string}
+                customTitle={(inst.custom_title as string | null) ?? null}
+              />
               {/* Deleting a course is the last thing you would ever do to
                   one, and it is build work: nobody deletes a course from a
                   trailhead. So it lives at the bottom of the section that

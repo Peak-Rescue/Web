@@ -1,0 +1,198 @@
+'use client'
+
+// The staff side of the rental sizes ask: who has given theirs, the table to
+// copy into the shop's booking site, and the email to the ones who haven't.
+// The letter is shown in full before it goes, and nothing sends without the
+// second click.
+
+import { useState, useTransition } from 'react'
+import { abilityLabel, bootLabel, formatHeight, type CourseRentalPerson } from '@/lib/rental-sizes'
+import { sendRentalSizeAsk, setAsksRentalSizes } from './rental-actions'
+
+function sinceAsked(iso: string | null): string {
+  if (!iso) return 'not asked'
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000)
+  if (days <= 0) return 'asked today'
+  if (days === 1) return 'asked yesterday'
+  return `asked ${days} days ago`
+}
+
+function plainDob(d: string): string {
+  const [y, m, day] = d.split('-')
+  return `${m}/${day}/${y}`
+}
+
+export default function RentalSizesPanel({
+  instanceId,
+  on,
+  people,
+  preview,
+  canEdit,
+}: {
+  instanceId: string
+  on: boolean
+  people: CourseRentalPerson[]
+  preview: { subject: string; text: string } | null
+  canEdit: boolean
+}) {
+  const [pending, startTransition] = useTransition()
+  const [confirming, setConfirming] = useState(false)
+  const [result, setResult] = useState<string | null>(null)
+
+  if (!on) {
+    if (!canEdit) return null
+    return (
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => startTransition(() => setAsksRentalSizes(instanceId, true))}
+        className="text-xs text-zinc-400 hover:text-zinc-200 underline disabled:opacity-50 transition-colors"
+      >
+        Ask students for ski rental sizes
+      </button>
+    )
+  }
+
+  const done = people.filter((p) => p.sizes)
+  const missing = people.filter((p) => !p.sizes)
+  const bootCount = (v: string) => done.filter((p) => p.sizes!.boots === v).length
+
+  function send() {
+    startTransition(async () => {
+      try {
+        const { sent, failed, noEmail } = await sendRentalSizeAsk(instanceId)
+        setResult([
+          `Sent to ${sent}`,
+          failed ? `${failed} failed` : '',
+          noEmail ? `${noEmail} with no email on file` : '',
+        ].filter(Boolean).join(' · '))
+      } catch (e) {
+        setResult(e instanceof Error ? e.message : 'Send failed')
+      }
+      setConfirming(false)
+    })
+  }
+
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 border-b border-zinc-800">
+        <p className="text-sm text-zinc-200">
+          {done.length} of {people.length} in
+          {done.length > 0 && <span className="text-zinc-500"> · boots: {bootCount('rent')} renting, {bootCount('buy')} buying, {bootCount('own')} own</span>}
+        </p>
+        <div className="ml-auto flex items-center gap-3">
+          {canEdit && missing.length > 0 && !result && (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              className="text-xs px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded transition-colors"
+            >
+              Email the {missing.length} who haven’t
+            </button>
+          )}
+          {result && <span className="text-xs text-zinc-400">{result}</span>}
+          {canEdit && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => startTransition(() => setAsksRentalSizes(instanceId, false))}
+              className="text-[11px] text-zinc-500 hover:text-zinc-300 disabled:opacity-50 transition-colors"
+            >
+              Stop asking
+            </button>
+          )}
+        </div>
+      </div>
+
+      {people.length === 0 ? (
+        <p className="px-4 py-3 text-xs text-zinc-500">Nobody is enrolled yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="text-zinc-500 text-left">
+              <tr>
+                {['Name', 'Height', 'Weight', 'Born', 'Shoe', 'Skier type', 'Boots', 'Note'].map((h) => (
+                  <th key={h} className="px-3 py-2 font-normal whitespace-nowrap">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800 text-zinc-300">
+              {people.map((p) => (
+                <tr key={p.enrollmentId}>
+                  <td className="px-3 py-2 whitespace-nowrap text-zinc-200">{p.name}</td>
+                  {p.sizes ? (
+                    <>
+                      <td className="px-3 py-2 whitespace-nowrap">{formatHeight(p.sizes.heightIn)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{p.sizes.weightLb} lb</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{plainDob(p.sizes.dateOfBirth)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{p.sizes.shoeSize}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{abilityLabel(p.sizes.skiAbility)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">{bootLabel(p.sizes.boots)}</td>
+                      <td className="px-3 py-2 text-zinc-400">{p.sizes.note}</td>
+                    </>
+                  ) : (
+                    <td colSpan={7} className="px-3 py-2 text-amber-300/80">
+                      Not in yet <span className="text-zinc-500">· {sinceAsked(p.lastAskedAt)}</span>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {confirming && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => !pending && setConfirming(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-lg p-6 text-left"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-semibold mb-1">Email {missing.length} for their rental sizes</h2>
+            <p className="text-xs text-zinc-500 mb-4">Only the people below get it — anyone who has filled theirs in is left out.</p>
+            <ul className="mb-5 divide-y divide-zinc-800 border border-zinc-800 rounded">
+              {missing.map((p) => (
+                <li key={p.enrollmentId} className="px-3 py-2">
+                  <p className="text-sm text-zinc-200">{p.name}</p>
+                  <p className="text-[11px] text-zinc-500">
+                    {p.email || 'no email on file — will be skipped'} · {sinceAsked(p.lastAskedAt)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            {preview && (
+              <div className="mb-5">
+                <p className="text-xs text-zinc-400 mb-1">The letter, as the first person gets it</p>
+                <p className="text-xs text-zinc-300 mb-2">{`Subject: ${preview.subject}`}</p>
+                <pre className="text-[11px] leading-relaxed text-zinc-400 bg-zinc-950 border border-zinc-800 rounded p-3 whitespace-pre-wrap">
+                  {preview.text}
+                </pre>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                disabled={pending}
+                className="text-sm text-zinc-400 hover:text-zinc-200 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={send}
+                disabled={pending}
+                className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
+              >
+                {pending ? 'Sending…' : `Send to ${missing.filter((p) => p.email).length}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
