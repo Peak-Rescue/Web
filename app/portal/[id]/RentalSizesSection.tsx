@@ -42,7 +42,7 @@ export default async function RentalSizesSection({
     const people = await loadCourseRentalSizes(admin, instanceId)
     const first = people.find((p) => !p.sizes)
     const preview = first
-      ? rentalAskEmail(first.name.split(' ')[0] || 'there', courseNameOf({ course_type: courseType, custom_title: customTitle }), instanceId)
+      ? rentalAskEmail('{first name}', courseNameOf({ course_type: courseType, custom_title: customTitle }), instanceId)
       : null
     return (
       <div className={BETWEEN_BLOCKS}>

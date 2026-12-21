@@ -165,7 +165,7 @@ export default function RentalSizesPanel({
             </ul>
             {preview && (
               <div className="mb-5">
-                <p className="text-xs text-zinc-400 mb-1">The letter, as the first person gets it</p>
+                <p className="text-xs text-zinc-400 mb-1">The letter — each person gets their own first name</p>
                 <p className="text-xs text-zinc-300 mb-2">{`Subject: ${preview.subject}`}</p>
                 <pre className="text-[11px] leading-relaxed text-zinc-400 bg-zinc-950 border border-zinc-800 rounded p-3 whitespace-pre-wrap">
                   {preview.text}
