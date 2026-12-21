@@ -90,7 +90,10 @@ export async function setAsksRentalSizes(instanceId: string, on: boolean): Promi
     is logged, so the panel can say when each person was last asked. */
 export async function sendRentalSizeAsk(
   instanceId: string,
-  letter?: { subject: string; text: string }
+  letter?: { subject: string; text: string },
+  /** Who to send to, picked in the window. Anyone who has since filled theirs
+      in is dropped regardless. Omitted means everybody still missing. */
+  enrollmentIds?: string[]
 ): Promise<{ sent: number; failed: number; noEmail: number }> {
   const { admin } = await requireCourseStaff(instanceId)
   const subject = letter?.subject.trim().slice(0, 200)
@@ -103,7 +106,10 @@ export async function sendRentalSizeAsk(
     .single()
   if (!inst?.asks_rental_sizes) throw new Error('Switch the rental sizes ask on first.')
 
-  const people = (await loadCourseRentalSizes(admin, instanceId)).filter((p) => !p.sizes)
+  const picked = enrollmentIds ? new Set(enrollmentIds) : null
+  const people = (await loadCourseRentalSizes(admin, instanceId))
+    .filter((p) => !p.sizes && (!picked || picked.has(p.enrollmentId)))
+  if (people.length === 0) throw new Error('Nobody picked still needs to fill theirs in.')
   const courseName = courseNameOf(inst)
 
   let sent = 0, failed = 0, noEmail = 0

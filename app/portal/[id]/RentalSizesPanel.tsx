@@ -40,6 +40,7 @@ export default function RentalSizesPanel({
   const [result, setResult] = useState<string | null>(null)
   const [subject, setSubject] = useState(preview?.subject ?? '')
   const [text, setText] = useState(preview?.text ?? '')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
 
   if (!on) {
     if (!canEdit) return null
@@ -58,11 +59,30 @@ export default function RentalSizesPanel({
   const done = people.filter((p) => p.sizes)
   const missing = people.filter((p) => !p.sizes)
   const bootCount = (v: string) => done.filter((p) => p.sizes!.boots === v).length
+  const neverAsked = missing.filter((p) => !p.lastAskedAt)
+  const sendable = missing.filter((p) => p.email && picked.has(p.enrollmentId))
+
+  // People added since the last send are the usual reason to open this, so
+  // they start ticked and everyone already asked starts unticked.
+  function openWindow() {
+    setPicked(new Set((neverAsked.length > 0 ? neverAsked : missing).map((p) => p.enrollmentId)))
+    setResult(null)
+    setConfirming(true)
+  }
+
+  function toggle(id: string) {
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   function send() {
     startTransition(async () => {
       try {
-        const { sent, failed, noEmail } = await sendRentalSizeAsk(instanceId, { subject, text })
+        const { sent, failed, noEmail } = await sendRentalSizeAsk(instanceId, { subject, text }, sendable.map((p) => p.enrollmentId))
         setResult([
           `Sent to ${sent}`,
           failed ? `${failed} failed` : '',
@@ -83,16 +103,18 @@ export default function RentalSizesPanel({
           {done.length > 0 && <span className="text-zinc-500"> · boots: {bootCount('rent')} renting, {bootCount('buy')} buying, {bootCount('own')} own</span>}
         </p>
         <div className="ml-auto flex items-center gap-3">
-          {canEdit && missing.length > 0 && !result && (
+          {result && <span className="text-xs text-zinc-400">{result}</span>}
+          {canEdit && missing.length > 0 && (
             <button
               type="button"
-              onClick={() => setConfirming(true)}
+              onClick={openWindow}
               className="text-xs px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded transition-colors"
             >
-              Email the {missing.length} who haven’t
+              {neverAsked.length > 0 && neverAsked.length < missing.length
+                ? `Email the ${neverAsked.length} not yet asked`
+                : `Email the ${missing.length} who haven’t`}
             </button>
           )}
-          {result && <span className="text-xs text-zinc-400">{result}</span>}
           {canEdit && (
             <button
               type="button"
@@ -153,15 +175,26 @@ export default function RentalSizesPanel({
             className="w-full max-w-2xl max-h-[85vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-lg p-6 text-left"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-semibold mb-1">Email {missing.length} for their rental sizes</h2>
-            <p className="text-xs text-zinc-500 mb-4">Only the people below get it — anyone who has filled theirs in is left out.</p>
+            <h2 className="text-lg font-semibold mb-1">Email for rental sizes</h2>
+            <p className="text-xs text-zinc-500 mb-4">Only the ticked people get it. Anyone not asked yet starts ticked; tick the others to nudge them again.</p>
             <ul className="mb-5 divide-y divide-zinc-800 border border-zinc-800 rounded">
               {missing.map((p) => (
-                <li key={p.enrollmentId} className="px-3 py-2">
-                  <p className="text-sm text-zinc-200">{p.name}</p>
-                  <p className="text-[11px] text-zinc-500">
-                    {p.email || 'no email on file — will be skipped'} · {sinceAsked(p.lastAskedAt)}
-                  </p>
+                <li key={p.enrollmentId}>
+                  <label className={`flex items-center gap-3 px-3 py-2 ${p.email ? 'cursor-pointer' : 'opacity-50'}`}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(p.email) && picked.has(p.enrollmentId)}
+                      disabled={!p.email || pending}
+                      onChange={() => toggle(p.enrollmentId)}
+                      className="accent-pr-red"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm text-zinc-200">{p.name}</span>
+                      <span className="block text-[11px] text-zinc-500">
+                        {p.email || 'no email on file'} · {sinceAsked(p.lastAskedAt)}
+                      </span>
+                    </span>
+                  </label>
                 </li>
               ))}
             </ul>
@@ -207,10 +240,10 @@ export default function RentalSizesPanel({
               <button
                 type="button"
                 onClick={send}
-                disabled={pending || !subject.trim() || !text.trim()}
+                disabled={pending || sendable.length === 0 || !subject.trim() || !text.trim()}
                 className="px-4 py-2 bg-pr-red hover:bg-pr-red-dark disabled:opacity-50 text-white rounded text-sm font-medium transition-colors"
               >
-                {pending ? 'Sending…' : `Send to ${missing.filter((p) => p.email).length}`}
+                {pending ? 'Sending…' : `Send to ${sendable.length}`}
               </button>
             </div>
           </div>
