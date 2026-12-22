@@ -86,6 +86,18 @@ export async function setAsksRentalSizes(instanceId: string, on: boolean): Promi
   revalidatePath(`/portal/${instanceId}`)
 }
 
+/** Makes the organizer's names-only status link, or turns it off. A fresh token
+    every time it is made, so a link turned off stays dead. */
+export async function setRentalStatusLink(instanceId: string, on: boolean): Promise<void> {
+  const { admin } = await requireCourseStaff(instanceId)
+  const { error } = await admin
+    .from('course_instances')
+    .update({ rental_status_token: on ? crypto.randomUUID() : null })
+    .eq('id', instanceId)
+  if (error) throw new Error('Could not update the link.')
+  revalidatePath(`/portal/${instanceId}`)
+}
+
 /** Emails everyone on the course who hasn't given their sizes yet. Every send
     is logged, so the panel can say when each person was last asked. */
 export async function sendRentalSizeAsk(

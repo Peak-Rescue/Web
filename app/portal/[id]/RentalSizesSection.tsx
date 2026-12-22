@@ -2,7 +2,7 @@
 // own batched rounds stay as they are; it renders beside them, not after them.
 
 import { createAdminClient } from '@/lib/supabase/admin'
-import { loadCourseRentalSizes, loadMyRentalSizes, rentalAskEmail, courseNameOf } from '@/lib/rental-sizes'
+import { loadCourseRentalSizes, loadMyRentalSizes, rentalAskEmail, courseNameOf, siteUrl } from '@/lib/rental-sizes'
 import { BuildOnly } from './CourseMode'
 import { SubHead, BETWEEN_BLOCKS } from './sections'
 import RentalSizesForm from './RentalSizesForm'
@@ -34,12 +34,18 @@ export default async function RentalSizesSection({
       return (
         <BuildOnly>
           <div className={BETWEEN_BLOCKS}>
-            <RentalSizesPanel instanceId={instanceId} on={false} people={[]} preview={null} canEdit />
+            <RentalSizesPanel instanceId={instanceId} on={false} people={[]} preview={null} statusUrl={null} canEdit />
           </div>
         </BuildOnly>
       )
     }
-    const people = await loadCourseRentalSizes(admin, instanceId)
+    const [people, { data: link }] = await Promise.all([
+      loadCourseRentalSizes(admin, instanceId),
+      admin.from('course_instances').select('rental_status_token').eq('id', instanceId).single(),
+    ])
+    const statusUrl = staffCanEdit && link?.rental_status_token
+      ? `${siteUrl()}/rental-status/${link.rental_status_token}`
+      : null
     const first = people.find((p) => !p.sizes)
     const preview = first
       ? rentalAskEmail('{first name}', courseNameOf({ course_type: courseType, custom_title: customTitle }), instanceId)
@@ -47,7 +53,7 @@ export default async function RentalSizesSection({
     return (
       <div className={BETWEEN_BLOCKS}>
         <SubHead title="Ski rental sizes" note="What the rental shop needs for each skier" />
-        <RentalSizesPanel instanceId={instanceId} on people={people} preview={preview} canEdit={staffCanEdit} />
+        <RentalSizesPanel instanceId={instanceId} on people={people} preview={preview} statusUrl={statusUrl} canEdit={staffCanEdit} />
       </div>
     )
   }

@@ -6,8 +6,9 @@
 // second click.
 
 import { useState, useTransition } from 'react'
+import InfoHint from '@/components/InfoHint'
 import { abilityLabel, bootLabel, formatHeight, type CourseRentalPerson } from '@/lib/rental-sizes'
-import { sendRentalSizeAsk, setAsksRentalSizes } from './rental-actions'
+import { sendRentalSizeAsk, setAsksRentalSizes, setRentalStatusLink } from './rental-actions'
 
 function sinceAsked(iso: string | null): string {
   if (!iso) return 'not asked'
@@ -27,12 +28,15 @@ export default function RentalSizesPanel({
   on,
   people,
   preview,
+  statusUrl,
   canEdit,
 }: {
   instanceId: string
   on: boolean
   people: CourseRentalPerson[]
   preview: { subject: string; text: string } | null
+  /** The organizer's names-only page, when a link to it is live. */
+  statusUrl: string | null
   canEdit: boolean
 }) {
   const [pending, startTransition] = useTransition()
@@ -40,6 +44,8 @@ export default function RentalSizesPanel({
   const [result, setResult] = useState<string | null>(null)
   const [subject, setSubject] = useState(preview?.subject ?? '')
   const [text, setText] = useState(preview?.text ?? '')
+  const [copied, setCopied] = useState(false)
+  const [linkError, setLinkError] = useState<string | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
 
   if (!on) {
@@ -68,6 +74,28 @@ export default function RentalSizesPanel({
     setPicked(new Set((neverAsked.length > 0 ? neverAsked : missing).map((p) => p.enrollmentId)))
     setResult(null)
     setConfirming(true)
+  }
+
+  function setLink(on: boolean) {
+    setLinkError(null)
+    startTransition(async () => {
+      try {
+        await setRentalStatusLink(instanceId, on)
+      } catch (e) {
+        setLinkError(e instanceof Error ? e.message : 'Could not update the link')
+      }
+    })
+  }
+
+  async function copyLink() {
+    if (!statusUrl) return
+    try {
+      await navigator.clipboard.writeText(statusUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setLinkError('Could not copy — select the link and copy it by hand')
+    }
   }
 
   function toggle(id: string) {
@@ -163,6 +191,45 @@ export default function RentalSizesPanel({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 border-t border-zinc-800 text-xs text-zinc-400">
+          <span className="flex items-center gap-1.5">
+            Organizer’s status link
+            <InfoHint text="A live page for whoever is chasing the group. Shows names and who is in, never measurements. No login, and it stops working a week after the course." />
+          </span>
+          {statusUrl ? (
+            <>
+              <code className="flex-1 min-w-0 truncate text-[11px] text-zinc-500 select-all">{statusUrl}</code>
+              <button
+                type="button"
+                onClick={copyLink}
+                className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded text-[11px] transition-colors"
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setLink(false)}
+                className="text-[11px] text-zinc-500 hover:text-red-400 disabled:opacity-50 transition-colors"
+              >
+                Turn off
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setLink(true)}
+              className="underline hover:text-zinc-200 disabled:opacity-50 transition-colors"
+            >
+              Create link
+            </button>
+          )}
+          {linkError && <span className="text-red-400">{linkError}</span>}
         </div>
       )}
 

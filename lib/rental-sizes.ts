@@ -127,6 +127,17 @@ export type CourseRentalPerson = {
 
 export const RENTAL_ASK_KIND = 'rental_sizes'
 
+/** dedupe_key is `${instanceId}:${enrollmentId}:${sentAt}`. */
+function lastAskedByEnrollment(log: { dedupe_key: string; sent_at: string }[] | null): Map<string, string> {
+  const lastAsked = new Map<string, string>()
+  for (const l of log ?? []) {
+    const enrollmentId = l.dedupe_key.split(':')[1]
+    const seen = lastAsked.get(enrollmentId)
+    if (!seen || l.sent_at > seen) lastAsked.set(enrollmentId, l.sent_at)
+  }
+  return lastAsked
+}
+
 /** Everybody on the course and what each has given, for the staff table. */
 export async function loadCourseRentalSizes(admin: Admin, instanceId: string): Promise<CourseRentalPerson[]> {
   const { data: enrollments } = await admin
@@ -146,13 +157,7 @@ export async function loadCourseRentalSizes(admin: Admin, instanceId: string): P
   ])
 
   const byEnrollment = new Map((rows ?? []).map((r) => [r.enrollment_id as string, fromRow(r as unknown as Row)]))
-  // dedupe_key is `${instanceId}:${enrollmentId}:${sentAt}`.
-  const lastAsked = new Map<string, string>()
-  for (const l of (log ?? []) as { dedupe_key: string; sent_at: string }[]) {
-    const enrollmentId = l.dedupe_key.split(':')[1]
-    const seen = lastAsked.get(enrollmentId)
-    if (!seen || l.sent_at > seen) lastAsked.set(enrollmentId, l.sent_at)
-  }
+  const lastAsked = lastAskedByEnrollment(log)
 
   return (enrollments ?? [])
     .map((e) => {
@@ -163,6 +168,52 @@ export async function loadCourseRentalSizes(admin: Admin, instanceId: string): P
         name: [p?.first_name, p?.last_name].filter(Boolean).join(' ').trim() || 'Unnamed',
         email: (p?.email ?? '').trim(),
         sizes: byEnrollment.get(e.id as string) ?? null,
+        lastAskedAt: lastAsked.get(e.id as string) ?? null,
+      }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export type RentalStatusPerson = {
+  enrollmentId: string
+  name: string
+  isIn: boolean
+  lastAskedAt: string | null
+}
+
+/** Who is in and who isn't, for the organizer's link. Its own read rather than
+    a trimmed loadCourseRentalSizes, so no measurement is ever fetched for a
+    page without a sign-in. It throws where that one shrugs: a failed read here
+    would list everybody as missing to the person about to chase them. */
+export async function loadRentalStatus(admin: Admin, instanceId: string): Promise<RentalStatusPerson[]> {
+  const { data: enrollments, error } = await admin
+    .from('enrollments')
+    .select('id, profiles(first_name, last_name)')
+    .eq('instance_id', instanceId)
+  if (error) throw new Error('Could not load the rental status.')
+  const ids = (enrollments ?? []).map((e) => e.id as string)
+  if (ids.length === 0) return []
+
+  const [{ data: rows, error: rowsError }, { data: log, error: logError }] = await Promise.all([
+    admin.from('enrollment_rental_sizes').select('enrollment_id').in('enrollment_id', ids),
+    admin
+      .from('notification_log')
+      .select('dedupe_key, sent_at')
+      .eq('kind', RENTAL_ASK_KIND)
+      .like('dedupe_key', `${instanceId}:%`),
+  ])
+  if (rowsError || logError) throw new Error('Could not load the rental status.')
+
+  const isIn = new Set((rows ?? []).map((r) => r.enrollment_id as string))
+  const lastAsked = lastAskedByEnrollment(log)
+  return (enrollments ?? [])
+    .map((e) => {
+      const p = (Array.isArray(e.profiles) ? e.profiles[0] : e.profiles) as
+        { first_name: string | null; last_name: string | null } | null
+      return {
+        enrollmentId: e.id as string,
+        name: [p?.first_name, p?.last_name].filter(Boolean).join(' ').trim() || 'Unnamed',
+        isIn: isIn.has(e.id as string),
         lastAskedAt: lastAsked.get(e.id as string) ?? null,
       }
     })
