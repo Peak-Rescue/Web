@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react'
 import { ROLE_SOLID, ROLE_MUTED, ROLE_DOT, roleInitial, asInstanceRole } from '@/lib/staffing-roles'
 import Link from 'next/link'
-import { CERT_META, CERT_GROUPS, certStatus, type CertType, type CertGroup } from '@/lib/certs'
+import { CERT_META, CERT_GROUPS, certStatus, certsOfType, type CertType, type CertGroup } from '@/lib/certs'
 import { CAPABILITY_META, CAPABILITY_ORDER, type CapabilityCategory, type CapabilityRole } from '@/lib/capabilities'
 import { formatPhone } from '@/lib/phone'
 
@@ -112,16 +112,18 @@ const DOT_COLORS = {
   missing:  'bg-zinc-700',
 }
 
-function GroupSummaryCell({ group, certMap }: { group: CertGroup; certMap: Record<string, RawCert> }) {
+function GroupSummaryCell({ group, certs }: { group: CertGroup; certs: RawCert[] }) {
   return (
     <td className="py-3 px-3 text-center align-middle border-b border-zinc-900">
       <div className="flex flex-wrap justify-center gap-1">
-        {group.certs.map(type => {
-          const cert = certMap[type]
+        {group.certs.flatMap(type => {
+          const held = certsOfType(certs, type)
+          return (held.length > 0 ? held : [undefined]).map(cert => ({ type, cert }))
+        }).map(({ type, cert }) => {
           const status = cert ? certStatus(cert.expires_at) : 'missing'
           return (
             <span
-              key={type}
+              key={cert?.id ?? type}
               className={`inline-block w-2 h-2 rounded-full ${DOT_COLORS[status]}`}
               title={`${CERT_META[type].label}: ${status}`}
             />
@@ -206,22 +208,18 @@ export function InstructorTable({ instructors, isAdmin = false }: { instructors:
     const effective = new Set([...requiredCerts, ...levelFilters.keys()])
 
     return instructors.filter(instructor => {
-      const certMap = Object.fromEntries(instructor.instructor_certs.map(c => [c.cert_type, c]))
-
       if (effective.size > 0) {
         for (const type of effective) {
-          const cert = certMap[type]
-          if (!cert) return false
-          if (certStatus(cert.expires_at) === 'expired') return false
-
           const minIdx = levelFilters.get(type)
-          if (minIdx !== undefined) {
-            const levels = LEVEL_ORDER[type]
-            if (levels && cert.level) {
-              const instructorIdx = levels.indexOf(cert.level)
-              if (instructorIdx < minIdx) return false
+          const levels = LEVEL_ORDER[type]
+          const holds = certsOfType(instructor.instructor_certs, type).some(cert => {
+            if (certStatus(cert.expires_at) === 'expired') return false
+            if (minIdx !== undefined && levels && cert.level) {
+              return levels.indexOf(cert.level) >= minIdx
             }
-          }
+            return true
+          })
+          if (!holds) return false
         }
       }
 
@@ -521,7 +519,6 @@ export function InstructorTable({ instructors, isAdmin = false }: { instructors:
                 </td>
               </tr>
             ) : filtered.map((instructor) => {
-              const certMap = Object.fromEntries(instructor.instructor_certs.map(c => [c.cert_type, c]))
               const capMap = Object.fromEntries(instructor.instructor_capabilities.map(c => [c.category, c.role])) as Partial<Record<CapabilityCategory, CapabilityRole>>
 
               return (
@@ -552,32 +549,34 @@ export function InstructorTable({ instructors, isAdmin = false }: { instructors:
                   </td>
                   {CERT_GROUPS.flatMap(group => {
                     if (collapsedGroups.has(group.id)) {
-                      return [<GroupSummaryCell key={group.id} group={group} certMap={certMap} />]
+                      return [<GroupSummaryCell key={group.id} group={group} certs={instructor.instructor_certs} />]
                     }
                     return group.certs.map(type => {
-                      const cert = certMap[type as CertType]
-                      const status = cert ? certStatus(cert.expires_at) : 'missing'
-                      const docs = cert?.instructor_cert_documents ?? []
+                      const held = certsOfType(instructor.instructor_certs, type)
                       return (
                         <td key={type} className="py-3 px-2 text-center border-b border-zinc-900">
-                          <div className="flex flex-col items-center">
-                            <div className="h-6 flex items-center justify-center">
-                              <StatusDot status={status} level={cert?.level ?? null} certType={type} notes={cert?.notes ?? null} />
-                            </div>
-                            <div className="h-5 flex items-center justify-center gap-2">
-                              {docs.map((doc, i) => (
-                                <button
-                                  key={doc.id}
-                                  onClick={() => setPreviewDoc({ url: doc.url, name: doc.file_name ?? `Document ${i + 1}` })}
-                                  className="text-zinc-500 hover:text-pr-red-light cursor-pointer"
-                                  title={doc.file_name ?? `Document ${i + 1}`}
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
-                                  </svg>
-                                </button>
-                              ))}
-                            </div>
+                          <div className="flex justify-center gap-2">
+                            {(held.length > 0 ? held : [undefined]).map(cert => (
+                              <div key={cert?.id ?? type} className="flex flex-col items-center">
+                                <div className="h-6 flex items-center justify-center">
+                                  <StatusDot status={cert ? certStatus(cert.expires_at) : 'missing'} level={cert?.level ?? null} certType={type} notes={cert?.notes ?? null} />
+                                </div>
+                                <div className="h-5 flex items-center justify-center gap-2">
+                                  {(cert?.instructor_cert_documents ?? []).map((doc, i) => (
+                                    <button
+                                      key={doc.id}
+                                      onClick={() => setPreviewDoc({ url: doc.url, name: doc.file_name ?? `Document ${i + 1}` })}
+                                      className="text-zinc-500 hover:text-pr-red-light cursor-pointer"
+                                      title={doc.file_name ?? `Document ${i + 1}`}
+                                    >
+                                      <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+                                      </svg>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </td>
                       )

@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { CERT_META, CERT_GROUPS, certStatus, type CertType } from '@/lib/certs'
+import { CERT_META, CERT_GROUPS, certStatus, certsOfType, isRepeatableCert, type CertType } from '@/lib/certs'
 import TrashIcon from '@/components/TrashIcon'
 
 type CertDoc = {
@@ -19,6 +19,12 @@ type DbCert = {
   notes: string | null
   updated_at: string
   instructor_cert_documents: CertDoc[]
+}
+
+// The tile a cert lives on. A repeatable type gets a tile per row, leaving the
+// bare type name to mean "a new one".
+function tileKey(cert: { id: string; cert_type: CertType }): string {
+  return isRepeatableCert(cert.cert_type) ? cert.id : cert.cert_type
 }
 
 type PendingDoc = {
@@ -51,7 +57,7 @@ type CertGridActions = {
 export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCert[]; actions: CertGridActions }) {
   const { upsertCert, deleteCert, addCertDocument, deleteCertDocument } = actions
   const [certs, setCerts] = useState(initialCerts)
-  const [editing, setEditing] = useState<CertType | null>(null)
+  const [editingKey, setEditingKey] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [pendingDocs, setPendingDocs] = useState<PendingDoc[]>([])
@@ -62,18 +68,20 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
   const [originalExpiry, setOriginalExpiry] = useState<string>('')
   const formRef = useRef<HTMLFormElement>(null)
 
-  const certMap = Object.fromEntries(certs.map(c => [c.cert_type, c]))
+  const certMap: Record<string, DbCert | undefined> = Object.fromEntries(certs.map(c => [tileKey(c), c]))
+  const editingCert = editingKey ? certMap[editingKey] : undefined
+  const editing = editingCert?.cert_type ?? (editingKey as CertType | null)
 
-  function openEdit(type: CertType) {
-    if (editing === type) {
-      setEditing(null)
+  function openEdit(key: string) {
+    if (editingKey === key) {
+      setEditingKey(null)
     } else {
-      setEditing(type)
+      setEditingKey(key)
       setPendingDocs([])
-      const lvl = certMap[type]?.level ?? ''
+      const lvl = certMap[key]?.level ?? ''
       setCurrentLevel(lvl)
       setOriginalLevel(lvl)
-      const exp = certMap[type]?.expires_at?.slice(0, 10) ?? ''
+      const exp = certMap[key]?.expires_at?.slice(0, 10) ?? ''
       setCurrentExpiry(exp)
       setOriginalExpiry(exp)
     }
@@ -81,14 +89,14 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
 
   const levelChanged = !!(
     editing &&
-    certMap[editing] &&
+    editingCert &&
     CERT_META[editing].hasLevel &&
     currentLevel !== originalLevel
   )
 
   const expiryChanged = !!(
     editing &&
-    certMap[editing] &&
+    editingCert &&
     CERT_META[editing].hasExpiry &&
     currentExpiry !== originalExpiry
   )
@@ -99,7 +107,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
   const hasNewDoc = (() => {
     if (!editing) return false
     if (pendingDocs.length > 0) return true
-    const cert = certMap[editing]
+    const cert = editingCert
     if (!cert) return false
     const savedAt = new Date(cert.updated_at).getTime()
     return cert.instructor_cert_documents.some(d => new Date(d.created_at).getTime() > savedAt)
@@ -107,7 +115,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
 
   const canSave = (() => {
     if (!editing) return false
-    const savedDocs = certMap[editing]?.instructor_cert_documents ?? []
+    const savedDocs = editingCert?.instructor_cert_documents ?? []
     if (savedDocs.length === 0 && pendingDocs.length === 0) return false
     if (CERT_META[editing].hasLevel && !currentLevel) return false
     if (levelChanged && !hasNewDoc) return false
@@ -136,12 +144,12 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
         return
       }
 
-      const existingCert = certMap[certType]
+      const existingCert = editingCert
       if (existingCert) {
         const doc = await addCertDocument(existingCert.id, json.url, json.fileName ?? file.name)
         if (doc) {
           setCerts(prev => prev.map(c =>
-            c.cert_type === certType
+            c.id === existingCert.id
               ? { ...c, instructor_cert_documents: [...c.instructor_cert_documents, doc as CertDoc] }
               : c
           ))
@@ -159,7 +167,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
 
   async function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>, certType: CertType) {
     e.preventDefault()
-    const savedDocs = certMap[certType]?.instructor_cert_documents ?? []
+    const savedDocs = editingCert?.instructor_cert_documents ?? []
     if (savedDocs.length === 0 && pendingDocs.length === 0) {
       alert('Please upload at least one document before saving.')
       return
@@ -187,8 +195,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
       const fd = new FormData(e.currentTarget)
       const saved = await upsertCert(fd)
       if (saved) {
-        const existing = certMap[saved.cert_type as CertType]
-        const oldDocs = existing?.instructor_cert_documents ?? []
+        const oldDocs = editingCert?.instructor_cert_documents ?? []
         let docs: CertDoc[] = []
 
         for (const pending of pendingDocs) {
@@ -206,30 +213,31 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
         }
 
         const merged: DbCert = { ...saved as DbCert, instructor_cert_documents: docs }
-        setCerts(prev => [...prev.filter(c => c.cert_type !== saved.cert_type), merged])
+        setCerts(prev => prev.some(c => c.id === merged.id)
+          ? prev.map(c => c.id === merged.id ? merged : c)
+          : [...prev, merged])
         setPendingDocs([])
       }
-      setEditing(null)
+      setEditingKey(null)
     } catch (err) {
       alert(`Save failed: ${err}`)
     }
     setSaving(false)
   }
 
-  async function handleDelete(id: string, type: CertType) {
+  async function handleDelete(id: string) {
     await deleteCert(id)
-    setCerts(prev => prev.filter(c => c.cert_type !== type))
-    setEditing(null)
+    setCerts(prev => prev.filter(c => c.id !== id))
+    setEditingKey(null)
   }
 
-  async function handleDeleteDoc(docId: string, certType: CertType) {
+  async function handleDeleteDoc(docId: string) {
     try {
       await deleteCertDocument(docId)
-      setCerts(prev => prev.map(c =>
-        c.cert_type === certType
-          ? { ...c, instructor_cert_documents: c.instructor_cert_documents.filter(d => d.id !== docId) }
-          : c
-      ))
+      setCerts(prev => prev.map(c => ({
+        ...c,
+        instructor_cert_documents: c.instructor_cert_documents.filter(d => d.id !== docId),
+      })))
     } catch (err) {
       alert(`Failed to remove document: ${err}`)
     }
@@ -239,9 +247,9 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
     <div className="space-y-4">
       {CERT_GROUPS.map(group => {
         const isCollapsed = collapsed[group.label]
-        const certsInGroup = group.certs.map(t => certMap[t]).filter(Boolean)
-        const hasExpiring = certsInGroup.some(c => c && certStatus(c.expires_at) === 'expiring')
-        const hasExpired = certsInGroup.some(c => c && certStatus(c.expires_at) === 'expired')
+        const certsInGroup = group.certs.flatMap(t => certsOfType(certs, t))
+        const hasExpiring = certsInGroup.some(c => certStatus(c.expires_at) === 'expiring')
+        const hasExpired = certsInGroup.some(c => certStatus(c.expires_at) === 'expired')
 
         return (
           <div key={group.label} className="rounded-lg border border-zinc-800 overflow-hidden">
@@ -261,9 +269,29 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
             {!isCollapsed && (
               <div className="p-3 space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {group.certs.map(type => {
+                  {group.certs.flatMap(type => {
+                    if (!isRepeatableCert(type)) return [{ type, key: type as string }]
+                    return [
+                      ...certsOfType(certs, type).map(c => ({ type, key: c.id })),
+                      { type, key: type as string },
+                    ]
+                  }).map(({ type, key }) => {
                     const meta = CERT_META[type]
-                    const cert = certMap[type]
+                    const cert = certMap[key]
+
+                    if (!cert && isRepeatableCert(type) && certsOfType(certs, type).length > 0) {
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => openEdit(key)}
+                          className={`p-3 rounded-lg border border-dashed border-zinc-700 text-sm text-zinc-400 transition-all ${editingKey === key ? 'ring-2 ring-pr-red' : 'hover:border-zinc-500 hover:text-white'}`}
+                        >
+                          + Add another
+                        </button>
+                      )
+                    }
+
                     const status = cert ? certStatus(cert.expires_at) : 'missing'
                     const styles = STATUS_STYLES[status]
                     const badge = STATUS_BADGE[status]
@@ -271,12 +299,13 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
 
                     return (
                       <button
-                        key={type}
-                        onClick={() => openEdit(type)}
-                        className={`text-left p-3 rounded-lg border transition-all ${styles} ${editing === type ? 'ring-2 ring-pr-red' : 'hover:brightness-110'}`}
+                        key={key}
+                        type="button"
+                        onClick={() => openEdit(key)}
+                        className={`text-left p-3 rounded-lg border transition-all ${styles} ${editingKey === key ? 'ring-2 ring-pr-red' : 'hover:brightness-110'}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="font-medium text-white text-sm">{meta.label}</span>
+                          <span className="font-medium text-white text-sm min-w-0 break-words">{(isRepeatableCert(type) && cert?.notes) || meta.label}</span>
                           <span className="flex items-center gap-1.5 text-xs shrink-0 mt-0.5">
                             <span className={`w-2 h-2 rounded-full ${badge.dot}`} />
                             {badge.label}
@@ -299,13 +328,13 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
                 </div>
 
                 {editing && group.certs.includes(editing) && (
-                  <div className="mt-3 p-4 rounded-lg bg-zinc-950 border border-zinc-700">
+                  <div key={editingKey} className="mt-3 p-4 rounded-lg bg-zinc-950 border border-zinc-700">
                     <h3 className="font-semibold text-white mb-3">
-                      {certMap[editing] ? 'Edit' : 'Add'} {CERT_META[editing].label}
+                      {editingCert ? 'Edit' : 'Add'} {CERT_META[editing].label}
                     </h3>
                     <form ref={formRef} onSubmit={e => handleSubmit(e, editing)} className="space-y-3">
                       <input type="hidden" name="cert_type" value={editing} />
-                      {certMap[editing] && <input type="hidden" name="id" value={certMap[editing].id} />}
+                      {editingCert && <input type="hidden" name="id" value={editingCert.id} />}
 
                       {CERT_META[editing].hasLevel && CERT_META[editing].levelOptions && (
                         <div>
@@ -353,7 +382,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
                           <input
                             type="text"
                             name="notes"
-                            defaultValue={certMap[editing]?.notes ?? ''}
+                            defaultValue={editingCert?.notes ?? ''}
                             placeholder="Describe the certification…"
                             className="w-full px-3 py-2 bg-zinc-800 border border-zinc-600 rounded text-white placeholder-zinc-500 focus:outline-none focus:border-pr-red"
                           />
@@ -378,7 +407,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
                       </div>
 
                       {(() => {
-                        const savedDocs = certMap[editing]?.instructor_cert_documents ?? []
+                        const savedDocs = editingCert?.instructor_cert_documents ?? []
                         const allDocs = [...savedDocs, ...pendingDocs.map(p => ({ id: '', url: p.url, file_name: p.fileName, created_at: '', pending: true }))]
                         if (allDocs.length === 0) return (
                           <p className="text-xs text-zinc-600">No documents uploaded yet.</p>
@@ -390,7 +419,7 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
                                 <a href={doc.url} target="_blank" rel="noopener noreferrer" className="flex-1 truncate text-pr-red-light hover:text-pr-red-light">
                                   📄 {doc.file_name ?? 'document'}
                                 </a>
-                                <button type="button" onClick={() => handleDeleteDoc(doc.id, editing)} className="text-zinc-600 hover:text-red-400 text-xs shrink-0" title="Remove"><TrashIcon /></button>
+                                <button type="button" onClick={() => handleDeleteDoc(doc.id)} className="text-zinc-600 hover:text-red-400 text-xs shrink-0" title="Remove"><TrashIcon /></button>
                               </li>
                             ))}
                             {pendingDocs.map((doc, i) => (
@@ -415,15 +444,15 @@ export default function CertGrid({ initialCerts, actions }: { initialCerts: DbCe
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditing(null)}
+                        onClick={() => setEditingKey(null)}
                         className="px-4 py-2 bg-zinc-700 hover:bg-zinc-600 text-white rounded font-medium transition-colors"
                       >
                         Cancel
                       </button>
-                      {certMap[editing] && (
+                      {editingCert && (
                         <button
                           type="button"
-                          onClick={() => handleDelete(certMap[editing].id, editing)}
+                          onClick={() => handleDelete(editingCert.id)}
                           className="ml-auto px-4 py-2 bg-red-900/50 hover:bg-red-800 text-red-300 rounded font-medium transition-colors"
                         >
                           Remove

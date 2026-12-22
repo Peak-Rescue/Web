@@ -58,6 +58,7 @@ export default async function AdminInstructorsPage() {
         .from('profiles')
         .select('id, first_name, last_name, email, phone, instructor_certs(id, cert_type, level, notes, expires_at, instructor_cert_documents(id, url, file_name))')
         .in('id', profileIds)
+        .order('created_at', { referencedTable: 'instructor_certs' })
     : { data: [] }
 
   // cert-documents is private — swap stored paths for short-lived signed URLs

@@ -41,6 +41,21 @@ export const CERT_GROUPS: CertGroup[] = [
 
 export const CERT_ORDER: CertType[] = CERT_GROUPS.flatMap(g => g.certs)
 
+// Types an instructor can hold any number of. Everything else is one
+// certification that gets renewed; "Other" is a different one each time.
+const REPEATABLE_CERTS: ReadonlySet<string> = new Set<CertType>(['other'])
+
+export function isRepeatableCert(type: string): boolean {
+  return REPEATABLE_CERTS.has(type)
+}
+
+// What to show for one type: every row where a type repeats, otherwise the
+// single row that stands for it.
+export function certsOfType<T extends { cert_type: string }>(certs: T[], type: CertType): T[] {
+  const rows = certs.filter(c => c.cert_type === type)
+  return isRepeatableCert(type) ? rows : rows.slice(-1)
+}
+
 export function certStatus(expiresAt: string | null | undefined): CertStatus {
   if (!expiresAt) return 'current'
   const exp = new Date(expiresAt)

@@ -84,6 +84,7 @@ export default async function AdminInstructorDetailPage({ params }: { params: Pr
         .select('id, cert_type, level, expires_at, notes, updated_at, instructor_cert_documents(id, url, file_name, created_at)')
         .eq('instructor_id', profile.id)
         .order('cert_type')
+        .order('created_at')
     : { data: [] }
 
   // cert-documents is private — hand the UI short-lived signed URLs.

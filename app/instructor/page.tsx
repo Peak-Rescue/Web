@@ -41,6 +41,7 @@ export default async function InstructorPage() {
     .select('id, cert_type, level, expires_at, notes, updated_at, instructor_cert_documents(id, url, file_name, created_at)')
     .eq('instructor_id', user.id)
     .order('cert_type')
+    .order('created_at')
 
   // cert-documents is a private bucket — hand the UI short-lived signed URLs.
   const certsWithDocs = await Promise.all(
