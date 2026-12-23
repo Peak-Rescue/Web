@@ -34,7 +34,7 @@ import { unseenSections, lastPushToStudents, behindOnPush, type Push } from '@/l
 import { GEAR_ENTRIES_SELECT, KIT_LABEL, kitSides } from '@/lib/gear'
 import { courseCapabilityCategories } from '@/lib/capabilities'
 import { GEAR_ENTRY_COLUMNS, gearLabel, gearQuantity, isChoice, placeSets, productName } from '@/lib/gear'
-import { courseDisplayName, computeBlocks, courseDates, courseEventTitle, isJob, isSession, sessionTimeLabel, startTimeLabel, workNoun, WorkNoun } from '@/lib/courses'
+import { courseDisplayName, computeBlocks, scheduleDates, courseEventTitle, isJob, isSession, sessionTimeLabel, startTimeLabel, workNoun, WorkNoun } from '@/lib/courses'
 import { crewOrder, crewPlanOf, crewPlanSummary } from '@/lib/staffing-roles'
 import CourseTasksPanel, { type CourseTask, type TaskPerson } from '@/components/CourseTasksPanel'
 import PdfLink from '@/components/PdfLink'
@@ -367,7 +367,7 @@ export default async function CourseView({
   // right on the next load rather than needing a hand.
   const schedRowsPromise = keep(admin
     .from('course_schedules')
-    .select('id, name, overview, objectives, created_at, schedule_days(id, title, location, site_id, notes, objectives, meeting_point, meeting_point_id, meets_elsewhere, meeting_coords, meeting_time, meeting_links, meeting_attachments, sort_order, meeting_points(id, name, directions, coords, links), sites(id, name, beta, usual_meeting_time, coords, links, venue_id, venues(name, region_code, links), meeting_points(id, name, directions, coords, links)), schedule_blocks(id, parent_id, title, time_label, location, sort_order))')
+    .select('id, name, overview, objectives, day_zero, created_at, schedule_days(id, title, location, site_id, notes, objectives, meeting_point, meeting_point_id, meets_elsewhere, meeting_coords, meeting_time, meeting_links, meeting_attachments, sort_order, meeting_points(id, name, directions, coords, links), sites(id, name, beta, usual_meeting_time, coords, links, venue_id, venues(name, region_code, links), meeting_points(id, name, directions, coords, links)), schedule_blocks(id, parent_id, title, time_label, location, sort_order))')
     .eq('instance_id', id))
 
   // Weather for a whole state or country, for the days whose place is one.
@@ -533,7 +533,7 @@ export default async function CourseView({
   type SchedSite = { id: string; name: string; beta: string | null; usual_meeting_time: string | null; coords: string | null; links: { url: string; label: string }[] | null; venue_id: string | null; venues: { name: string; region_code: string | null; links: { url: string; label: string; kind?: string }[] | null } | null; meeting_points: SchedMeetup | null }
   type SchedDay = { id: string; title: string; location: string | null; site_id: string | null; sites: SchedSite | null; notes: string | null; objectives: string[] | null; meeting_point: string | null; meeting_point_id: string | null; meets_elsewhere: boolean; meeting_coords: string | null; meeting_points: SchedMeetup | null; meeting_time: string | null; meeting_links: { url: string; label: string }[] | null; meeting_attachments: { path: string; filename: string }[] | null; sort_order: number; schedule_blocks: SchedBlock[] }
   const sched = ((schedRows ?? []) as unknown as {
-    id: string; name: string; overview: string | null; objectives: string[]; created_at: string; schedule_days: SchedDay[]
+    id: string; name: string; overview: string | null; objectives: string[]; day_zero: boolean; created_at: string; schedule_days: SchedDay[]
   }[])
     .slice()
     .sort((a, b) =>
@@ -1483,10 +1483,11 @@ export default async function CourseView({
   // Which calendar date each schedule day falls on. Derived, never stored: a
   // schedule can be saved to the shelf as a template, and a template day
   // belongs to no calendar.
-  const runningDates = courseDates(
+  const runningDates = scheduleDates(
     inst.starts_at as string | null,
     inst.ends_at as string | null,
-    offDays ?? []
+    offDays ?? [],
+    Boolean(sched?.day_zero)
   )
   const dayDates = schedDays.map((_, i) => runningDates[i] ?? null)
 
@@ -2920,6 +2921,7 @@ export default async function CourseView({
               scheduleId={sched.id}
               ids={schedDays.map((d) => d.id)}
               dates={dayDates.map((d) => (d ? fmtDay(d) : null))}
+              dayZero={sched.day_zero}
               className="gap-3"
             >
               {schedDays.map((d, di) => {
@@ -3339,7 +3341,7 @@ export default async function CourseView({
                 nowhere else on this page to put it. */}
             {canEditSchedule && (
               <div className="mt-3 flex flex-wrap items-center gap-4">
-                <AddScheduleDay scheduleId={sched.id} />
+                <AddScheduleDay scheduleId={sched.id} hasDayZero={sched.day_zero} />
                 {showAsAdmin && (
                   <SaveToShelf
                     schedule={sched}

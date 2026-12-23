@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { courseDates, computeBlocks, courseDayCounts } from '@/lib/courses'
+import { courseDates, computeBlocks, courseDayCounts, scheduleDates, scheduleDayNumber } from '@/lib/courses'
 
 // A schedule day has no date of its own — it is the Nth date the course runs.
 // Announcing a morning depends on this being right, and a template day must
@@ -133,5 +133,23 @@ describe('dates do not move with the reader', () => {
     const there = inTimeZone(eastOfGreenwich, () => courseDayCounts('2026-09-07', '2026-09-18', off, false))
     expect(here).toEqual({ days: 10, calendarDays: 12 })
     expect(there).toEqual(here)
+  })
+})
+
+describe('Day 0', () => {
+  it('puts the first day before the course and leaves the rest where they were', () => {
+    const plain = scheduleDates('2027-01-04', '2027-01-08', [], false)
+    const zero = scheduleDates('2027-01-04', '2027-01-08', [], true)
+    expect(zero[0]).toBe('2027-01-03')
+    expect(zero.slice(1)).toEqual(plain)
+  })
+
+  it('has no date when the course has none', () => {
+    expect(scheduleDates(null, null, [], true)).toEqual([])
+  })
+
+  it('counts from zero only when there is one', () => {
+    expect([0, 1].map((i) => scheduleDayNumber(i, true))).toEqual([0, 1])
+    expect([0, 1].map((i) => scheduleDayNumber(i, false))).toEqual([1, 2])
   })
 })

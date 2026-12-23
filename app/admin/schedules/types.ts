@@ -52,5 +52,7 @@ export type Schedule = {
   objectives: string[]
   instance_id: string | null
   is_template: boolean
+  /** The first day is Day 0, the day before the course starts. */
+  day_zero?: boolean
   schedule_days: ScheduleDay[]
 }

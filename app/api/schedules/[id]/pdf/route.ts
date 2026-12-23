@@ -24,6 +24,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     name: string
     overview: string | null
     objectives: string[] | null
+    day_zero: boolean
     instance_id: string | null
     schedule_days: SchedulePdfDay[]
   }
@@ -31,7 +32,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const { data: schedRow } = await admin
     .from('course_schedules')
     .select(
-      'id, name, overview, objectives, instance_id, ' +
+      'id, name, overview, objectives, day_zero, instance_id, ' +
       'schedule_days(id, title, location, site_id, notes, objectives, sort_order, ' +
       'meeting_point, meets_elsewhere, meeting_coords, meeting_time, meeting_points(id, name, directions, coords), ' +
       'sites(name, beta, usual_meeting_time, meeting_points(id, name, directions, coords)), ' +
@@ -67,6 +68,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     scheduleName: sched.name,
     overview: sched.overview,
     objectives: sched.objectives ?? [],
+    dayZero: sched.day_zero,
     days: sched.schedule_days ?? [],
   })
 

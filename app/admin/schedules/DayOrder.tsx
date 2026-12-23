@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { reorderScheduleDays } from './actions'
+import { scheduleDayNumber } from '@/lib/courses'
 
 // The running order as it is on screen, ahead of the server.
 //
@@ -24,6 +25,7 @@ type Ctx = {
   isPending: () => boolean
   flush: () => Promise<void>
   dates: (string | null)[]
+  dayZero: boolean
 }
 
 const DayOrderContext = createContext<Ctx | null>(null)
@@ -32,6 +34,7 @@ export function DayOrder({
   scheduleId,
   ids,
   dates = [],
+  dayZero = false,
   onError,
   className,
   children,
@@ -42,6 +45,8 @@ export function DayOrder({
   /** What each position is called on the calendar, already formatted —
       position, not day: the date belongs to the slot. */
   dates?: (string | null)[]
+  /** The first position is Day 0, so the count starts there. */
+  dayZero?: boolean
   onError?: (message: string | null) => void
   className?: string
   children: ReactNode
@@ -117,7 +122,8 @@ export function DayOrder({
       else if (inFlight.current) await inFlight.current
     },
     dates,
-  }), [order, move, send, dates])
+    dayZero,
+  }), [order, move, send, dates, dayZero])
 
   return (
     <DayOrderContext.Provider value={value}>
@@ -158,13 +164,14 @@ export function DayPosition({
   const ctx = useContext(DayOrderContext)
   const at = ctx ? ctx.position(id) : index
   const shownDate = ctx ? ctx.dates[at] ?? null : date
+  const number = scheduleDayNumber(at, ctx?.dayZero ?? false)
   const isDefault = /^day\s*\d+$/i.test(title.trim())
   return (
     <>
       {!/^day\s*\d+\b/i.test(title.trim()) && (
-        <span className="text-[11px] font-mono text-zinc-600 shrink-0">Day {at + 1}</span>
+        <span className="text-[11px] font-mono text-zinc-600 shrink-0">Day {number}</span>
       )}
-      <h3 className="font-semibold text-[15px] text-zinc-100 min-w-0">{isDefault ? `Day ${at + 1}` : title}</h3>
+      <h3 className="font-semibold text-[15px] text-zinc-100 min-w-0">{isDefault ? `Day ${number}` : title}</h3>
       {shownDate && (
         <span className="text-[10px] font-mono tabular-nums uppercase tracking-wide text-zinc-500 shrink-0">
           {shownDate}

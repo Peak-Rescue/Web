@@ -67,6 +67,25 @@ export function courseDates(
   return out
 }
 
+/** The date each position in a running order falls on. With a Day 0 the first
+    position is the day before the course starts, and the rest count from the
+    first course date as usual. Only the schedule knows about that day: pay,
+    quotes and the calendar read courseDates, which never includes it. */
+export function scheduleDates(
+  starts_at: string | null,
+  ends_at: string | null,
+  offDays: OffDayRange[],
+  dayZero: boolean
+): string[] {
+  const dates = courseDates(starts_at, ends_at, offDays)
+  return dayZero && starts_at ? [dayShift(starts_at, -1), ...dates] : dates
+}
+
+/** What a position in a running order is called: Day 1 first, or Day 0. */
+export function scheduleDayNumber(index: number, dayZero: boolean): number {
+  return dayZero ? index : index + 1
+}
+
 /** A course's two lengths, for anything that has to put a number of days on
     it. `days` is the days somebody is paid for. `calendarDays` is first day to
     last with every break left in, which is what a rental vehicle or a hotel

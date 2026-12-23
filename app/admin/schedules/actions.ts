@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { templateOffering } from '@/lib/library'
+import { scheduleDayNumber } from '@/lib/courses'
 
 // Who may edit a running order, in two steps: who is asking, then whether
 // this particular schedule is theirs to touch.
@@ -218,18 +219,57 @@ export async function addScheduleDay(scheduleId: string, title?: string) {
   const admin = asker.admin
   const instanceId = await instanceOfSchedule(admin, scheduleId)
   await mayEdit(asker, instanceId)
-  const { data: last } = await admin
-    .from('schedule_days').select('sort_order')
-    .eq('schedule_id', scheduleId)
-    .order('sort_order', { ascending: false }).limit(1).maybeSingle()
-  const next = last ? (last.sort_order as number) + 1 : 0
+  const [{ data: rows }, dayZero] = await Promise.all([
+    admin.from('schedule_days').select('sort_order')
+      .eq('schedule_id', scheduleId)
+      .order('sort_order', { ascending: false }),
+    hasDayZero(admin, scheduleId),
+  ])
+  const next = rows?.length ? (rows[0].sort_order as number) + 1 : 0
 
   const { error } = await admin.from('schedule_days').insert({
     schedule_id: scheduleId,
-    title: title?.trim() || `Day ${next + 1}`,
+    title: title?.trim() || `Day ${scheduleDayNumber(rows?.length ?? 0, dayZero)}`,
     sort_order: next,
   })
   if (error) throw new Error(error.message)
+  touch(instanceId)
+}
+
+async function hasDayZero(admin: Admin, scheduleId: string) {
+  const { data, error } = await admin.from('course_schedules').select('day_zero').eq('id', scheduleId).single()
+  if (error) throw new Error(error.message)
+  return Boolean(data.day_zero)
+}
+
+/** A day in front of the first one, dated the day before the course starts.
+    The flag is claimed before the day is written, so a second click finds it
+    taken rather than adding another. */
+export async function addDayZero(scheduleId: string) {
+  const asker = await whoIsAsking()
+  const admin = asker.admin
+  const instanceId = await instanceOfSchedule(admin, scheduleId)
+  await mayEdit(asker, instanceId)
+  const { data: claimed, error } = await admin
+    .from('course_schedules').update({ day_zero: true })
+    .eq('id', scheduleId).eq('day_zero', false).select('id')
+  if (error) throw new Error(error.message)
+  if (!claimed?.length) return
+
+  const { data: first } = await admin
+    .from('schedule_days').select('sort_order')
+    .eq('schedule_id', scheduleId)
+    .order('sort_order').limit(1).maybeSingle()
+  const { error: e2 } = await admin.from('schedule_days').insert({
+    schedule_id: scheduleId,
+    title: 'Day 0',
+    sort_order: first ? (first.sort_order as number) - 1 : 0,
+  })
+  if (e2) {
+    // The flag without its day would call Day 1 "Day 0".
+    await admin.from('course_schedules').update({ day_zero: false }).eq('id', scheduleId)
+    throw new Error(e2.message)
+  }
   touch(instanceId)
 }
 
@@ -317,13 +357,22 @@ export async function moveScheduleDay(dayId: string, direction: 'up' | 'down') {
   // leave "Day 3" sitting in slot four. A title still on its default follows
   // its new position; a title someone actually wrote is theirs, and is left
   // exactly as it is.
+  const dayZero = await hasDayZero(admin, me.schedule_id as string)
   const renumber = (title: string, order: number) =>
-    /^day\s*\d+$/i.test(title.trim()) ? `Day ${order + 1}` : title
+    /^day\s*\d+$/i.test(title.trim()) ? `Day ${scheduleDayNumber(order, dayZero)}` : title
+
+  // Where each lands, counted: sort_order has gaps, and a Day 0 sits below
+  // zero until the days are next reordered.
+  const { count: before } = await admin
+    .from('schedule_days').select('id', { count: 'exact', head: true })
+    .eq('schedule_id', me.schedule_id).lt('sort_order', me.sort_order)
+  const was = before ?? 0
+  const lands = new Map([[me.id, up ? was - 1 : was + 1], [neighbour.id, was]])
 
   for (const [row, order] of [[me, neighbour.sort_order], [neighbour, me.sort_order]] as const) {
     const { error } = await admin
       .from('schedule_days')
-      .update({ sort_order: order, title: renumber(row.title as string, order as number) })
+      .update({ sort_order: order, title: renumber(row.title as string, lands.get(row.id)!) })
       .eq('id', row.id)
     if (error) throw new Error(error.message)
   }
@@ -357,8 +406,9 @@ export async function reorderScheduleDays(scheduleId: string, dayIds: string[]) 
 
   // Same rule as the single swap above: a title still on its "Day 3" default
   // follows its new position, and one someone wrote is left alone.
+  const dayZero = await hasDayZero(admin, scheduleId)
   const renumber = (title: string, order: number) =>
-    /^day\s*\d+$/i.test(title.trim()) ? `Day ${order + 1}` : title
+    /^day\s*\d+$/i.test(title.trim()) ? `Day ${scheduleDayNumber(order, dayZero)}` : title
 
   // Only the rows that actually moved, and in parallel: sort_order carries no
   // unique constraint, so two rows sharing a value mid-write is harmless.
@@ -380,8 +430,23 @@ export async function removeScheduleDay(id: string) {
   const admin = asker.admin
   const instanceId = await instanceOfDay(admin, id)
   await mayEdit(asker, instanceId)
+  // Removing Day 0 ends there being one; otherwise the next day would inherit
+  // its number and the day before the course.
+  const { data: day } = await admin
+    .from('schedule_days').select('schedule_id').eq('id', id).maybeSingle()
+  let zeroOf: string | null = null
+  if (day && await hasDayZero(admin, day.schedule_id as string)) {
+    const { data: first } = await admin
+      .from('schedule_days').select('id').eq('schedule_id', day.schedule_id)
+      .order('sort_order').limit(1).maybeSingle()
+    if (first?.id === id) zeroOf = day.schedule_id as string
+  }
   const { error } = await admin.from('schedule_days').delete().eq('id', id)
   if (error) throw new Error(error.message)
+  if (zeroOf) {
+    const { error: e2 } = await admin.from('course_schedules').update({ day_zero: false }).eq('id', zeroOf)
+    if (e2) throw new Error(e2.message)
+  }
   touch(instanceId)
 }
 
@@ -390,7 +455,7 @@ export async function removeScheduleDay(id: string) {
 // ─── Templates ──────────────────────────────────────────────────────────────
 
 const SOURCE_SELECT =
-  'name, overview, objectives, schedule_days(id, title, location, site_id, notes, objectives, sort_order, schedule_blocks(id, parent_id, title, time_label, location, sort_order))'
+  'name, overview, objectives, day_zero, schedule_days(id, title, location, site_id, notes, objectives, sort_order, schedule_blocks(id, parent_id, title, time_label, location, sort_order))'
 
 type BlockRow = { id: string; parent_id: string | null; title: string; time_label: string | null; location: string | null; sort_order: number }
 type DayRow = { id: string; title: string; location: string | null; site_id: string | null; notes: string | null; objectives: string[] | null; sort_order: number; schedule_blocks: BlockRow[] }
@@ -476,6 +541,7 @@ export async function copySchedule(
     name: target.name?.trim() || src.name,
     overview: src.overview,
     objectives: src.objectives ?? [],
+    day_zero: src.day_zero,
   }
   const { data: created, error } = shell
     ? await admin.from('course_schedules').update(fields).eq('id', shell).select('id').single()
@@ -526,7 +592,7 @@ export async function saveScheduleIntoTemplate(sourceId: string, templateId: str
   // travel with the days.
   const { error: e2 } = await admin
     .from('course_schedules')
-    .update({ overview: src.overview, objectives: src.objectives ?? [], updated_at: new Date().toISOString() })
+    .update({ overview: src.overview, objectives: src.objectives ?? [], day_zero: src.day_zero, updated_at: new Date().toISOString() })
     .eq('id', templateId)
   if (e2) throw new Error(e2.message)
 

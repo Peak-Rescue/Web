@@ -1,7 +1,7 @@
 import { gearLabel, gearQuantity, isChoice, KIT_LABEL, kitSides, placeSets, productName, type CatalogItem } from '@/lib/gear'
 import { TEMPLATE_SHELF_META, type TemplateShelf, type TemplateSummary } from '@/lib/library'
 import { CAPABILITY_META, type CapabilityCategory } from '@/lib/capabilities'
-import { courseShortName } from '@/lib/courses'
+import { courseShortName, scheduleDayNumber } from '@/lib/courses'
 import type { GearList } from '@/app/admin/gear/GearListEditor'
 import type { Schedule } from '@/app/admin/schedules/types'
 
@@ -195,7 +195,7 @@ export function ScheduleBody({ schedule }: { schedule: Schedule }) {
         return (
           <div key={d.id}>
             <h4 className="text-[13px] font-medium text-zinc-300">
-              Day {i + 1}
+              Day {scheduleDayNumber(i, schedule.day_zero ?? false)}
               {d.title && <span className="text-zinc-400 font-normal"> · {d.title}</span>}
               {d.location && <span className="text-zinc-600 font-normal"> · {d.location}</span>}
             </h4>

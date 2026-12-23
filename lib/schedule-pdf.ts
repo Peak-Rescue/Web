@@ -8,6 +8,7 @@
 // column of blank space nobody notices.
 
 import { CONTENT_W, FAINT, INK, MARGIN, MUTED, PdfBuilder, RED } from '@/lib/pdf-layout'
+import { scheduleDayNumber } from '@/lib/courses'
 import { resolveDayMeeting } from '@/lib/meeting-details'
 
 export type SchedulePdfBlock = {
@@ -58,6 +59,8 @@ export type SchedulePdf = {
   scheduleName: string
   overview: string | null
   objectives: string[]
+  /** The first day is Day 0. */
+  dayZero?: boolean
   days: SchedulePdfDay[]
 }
 
@@ -102,7 +105,7 @@ export async function generateSchedulePdf(data: SchedulePdf): Promise<Uint8Array
     // The counter only earns its place when the title says something else —
     // most days are called "Day 1", and printing that twice is just noise.
     const numbered = /^day\s*\d+\b/i.test(day.title.trim())
-    const heading = numbered ? day.title : `Day ${di + 1} — ${day.title}`
+    const heading = numbered ? day.title : `Day ${scheduleDayNumber(di, data.dayZero ?? false)} — ${day.title}`
 
     // A day's heading stays with the start of the day. Reserving the heading
     // plus its place line plus the first topic is enough: a day that runs long
