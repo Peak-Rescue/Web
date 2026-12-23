@@ -12,6 +12,7 @@ import { sendMail } from '@/lib/mailer'
 import {
   SKI_ABILITIES,
   BOOT_CHOICES,
+  SKI_CHOICES,
   RENTAL_ASK_KIND,
   courseNameOf,
   loadCourseRentalSizes,
@@ -75,6 +76,39 @@ export async function saveRentalSizes(instanceId: string, input: SaveInput): Pro
     await admin.from('profiles').update({ size_shoes: shoe }).eq('id', user.id)
   }
 
+  revalidatePath(`/portal/${instanceId}`)
+}
+
+/** What to book for one person, corrected by staff in the table. */
+export async function setRentalPlan(
+  instanceId: string,
+  enrollmentId: string,
+  patch: { skis?: string; boots?: string; rentalDays?: number | null }
+): Promise<void> {
+  const { admin } = await requireCourseStaff(instanceId)
+  const update: Record<string, unknown> = {}
+  if (patch.skis !== undefined) {
+    if (!SKI_CHOICES.some((c) => c.value === patch.skis)) throw new Error('Pick rent or own.')
+    update.skis = patch.skis
+  }
+  if (patch.boots !== undefined) {
+    if (!BOOT_CHOICES.some((c) => c.value === patch.boots)) throw new Error('Pick rent, buy or own.')
+    update.boots = patch.boots
+  }
+  if (patch.rentalDays !== undefined) {
+    const n = patch.rentalDays
+    if (n !== null && (!Number.isInteger(n) || n < 1 || n > 60)) throw new Error('Pick a number of days.')
+    update.rental_days = n
+  }
+  if (Object.keys(update).length === 0) return
+
+  // The permission is for this course, so the row has to be this course's.
+  const { data: enrollment } = await admin
+    .from('enrollments').select('id').eq('id', enrollmentId).eq('instance_id', instanceId).maybeSingle()
+  if (!enrollment) throw new Error('That person is not on this course.')
+  const { data, error } = await admin
+    .from('enrollment_rental_sizes').update(update).eq('enrollment_id', enrollmentId).select('enrollment_id')
+  if (error || !data?.length) throw new Error('Could not save that.')
   revalidatePath(`/portal/${instanceId}`)
 }
 

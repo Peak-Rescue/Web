@@ -7,8 +7,8 @@
 
 import { useState, useTransition } from 'react'
 import InfoHint from '@/components/InfoHint'
-import { abilityLabel, bootLabel, formatHeight, type CourseRentalPerson } from '@/lib/rental-sizes'
-import { sendRentalSizeAsk, setAsksRentalSizes, setRentalStatusLink } from './rental-actions'
+import { abilityLabel, bookingTally, BOOT_CHOICES, formatHeight, rentsAnything, SKI_CHOICES, type CourseRentalPerson } from '@/lib/rental-sizes'
+import { sendRentalSizeAsk, setAsksRentalSizes, setRentalPlan, setRentalStatusLink } from './rental-actions'
 
 function sinceAsked(iso: string | null): string {
   if (!iso) return 'not asked'
@@ -23,10 +23,58 @@ function plainDob(d: string): string {
   return `${m}/${day}/${y}`
 }
 
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`
+
+/** One answer in the table. Shows the pick at once and puts it back if the
+    save fails; plain text for anyone who can't change it. */
+function PlanCell({
+  label,
+  value,
+  options,
+  canEdit,
+  save,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  canEdit: boolean
+  save: (v: string) => Promise<void>
+}) {
+  const [picked, setPicked] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [, startTransition] = useTransition()
+  const shown = picked ?? value
+  if (!canEdit) return <>{options.find((o) => o.value === value)?.label ?? value}</>
+  return (
+    <>
+      <select
+        aria-label={label}
+        value={shown}
+        disabled={picked !== null}
+        onChange={(e) => {
+          const v = e.target.value
+          setPicked(v)
+          setError(null)
+          startTransition(async () => {
+            try { await save(v) }
+            catch (err) { setError(err instanceof Error ? err.message : 'Could not save that') }
+            setPicked(null)
+          })
+        }}
+        className="bg-zinc-950 border border-zinc-800 hover:border-zinc-600 rounded px-1.5 py-1 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500 disabled:opacity-60"
+      >
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      {error && <span className="block mt-1 text-[11px] text-red-400">{error}</span>}
+    </>
+  )
+}
+
 export default function RentalSizesPanel({
   instanceId,
   on,
   people,
+  courseDays,
   preview,
   statusUrl,
   canEdit,
@@ -34,6 +82,8 @@ export default function RentalSizesPanel({
   instanceId: string
   on: boolean
   people: CourseRentalPerson[]
+  /** How many days the course runs, 0 when it has no dates. */
+  courseDays: number
   preview: { subject: string; text: string } | null
   /** The organizer's names-only page, when a link to it is live. */
   statusUrl: string | null
@@ -64,7 +114,7 @@ export default function RentalSizesPanel({
 
   const done = people.filter((p) => p.sizes)
   const missing = people.filter((p) => !p.sizes)
-  const bootCount = (v: string) => done.filter((p) => p.sizes!.boots === v).length
+  const tally = bookingTally(done.map((p) => p.sizes!), courseDays)
   const neverAsked = missing.filter((p) => !p.lastAskedAt)
   const sendable = missing.filter((p) => p.email && picked.has(p.enrollmentId))
 
@@ -128,7 +178,12 @@ export default function RentalSizesPanel({
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 border-b border-zinc-800">
         <p className="text-sm text-zinc-200">
           {done.length} of {people.length} in
-          {done.length > 0 && <span className="text-zinc-500"> · boots: {bootCount('rent')} renting, {bootCount('buy')} buying, {bootCount('own')} own</span>}
+          {done.length > 0 && (
+            <span className="text-zinc-500">
+              {' '}· {tally.skis} renting skis · {tally.rentBoots} renting boots, {tally.buyBoots} buying
+              {tally.byDays.length > 0 && <> · {tally.byDays.map((d) => `${d.people} for ${days(d.days)}`).join(', ')}</>}
+            </span>
+          )}
         </p>
         <div className="ml-auto flex items-center gap-3">
           {result && <span className="text-xs text-zinc-400">{result}</span>}
@@ -163,7 +218,7 @@ export default function RentalSizesPanel({
           <table className="w-full text-xs">
             <thead className="text-zinc-500 text-left">
               <tr>
-                {['Name', 'Height', 'Weight', 'Born', 'Shoe', 'Skier type', 'Boots', 'Note'].map((h) => (
+                {['Name', 'Height', 'Weight', 'Born', 'Shoe', 'Skier type', 'Skis', 'Boots', 'Days', 'Note'].map((h) => (
                   <th key={h} className="px-3 py-2 font-normal whitespace-nowrap">{h}</th>
                 ))}
               </tr>
@@ -179,11 +234,44 @@ export default function RentalSizesPanel({
                       <td className="px-3 py-2 whitespace-nowrap">{plainDob(p.sizes.dateOfBirth)}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{p.sizes.shoeSize}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{abilityLabel(p.sizes.skiAbility)}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{bootLabel(p.sizes.boots)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <PlanCell
+                          label={`Skis for ${p.name}`}
+                          value={p.sizes.skis}
+                          options={SKI_CHOICES.map((c) => ({ value: c.value, label: c.short }))}
+                          canEdit={canEdit}
+                          save={(v) => setRentalPlan(instanceId, p.enrollmentId, { skis: v })}
+                        />
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <PlanCell
+                          label={`Boots for ${p.name}`}
+                          value={p.sizes.boots}
+                          options={BOOT_CHOICES.map((c) => ({ value: c.value, label: c.short }))}
+                          canEdit={canEdit}
+                          save={(v) => setRentalPlan(instanceId, p.enrollmentId, { boots: v })}
+                        />
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {!rentsAnything(p.sizes) ? <span className="text-zinc-600">—</span> : (
+                          <PlanCell
+                            label={`Days for ${p.name}`}
+                            value={p.sizes.rentalDays && p.sizes.rentalDays !== courseDays ? String(p.sizes.rentalDays) : ''}
+                            options={[
+                              ...Array.from({ length: Math.max(courseDays - 1, p.sizes.rentalDays ?? 0) }, (_, i) => i + 1)
+                                .filter((n) => n !== courseDays)
+                                .map((n) => ({ value: String(n), label: days(n) })),
+                              { value: '', label: courseDays ? days(courseDays) : 'Whole course' },
+                            ]}
+                            canEdit={canEdit}
+                            save={(v) => setRentalPlan(instanceId, p.enrollmentId, { rentalDays: v ? Number(v) : null })}
+                          />
+                        )}
+                      </td>
                       <td className="px-3 py-2 text-zinc-400">{p.sizes.note}</td>
                     </>
                   ) : (
-                    <td colSpan={7} className="px-3 py-2 text-amber-300/80">
+                    <td colSpan={9} className="px-3 py-2 text-amber-300/80">
                       Not in yet <span className="text-zinc-500">· {sinceAsked(p.lastAskedAt)}</span>
                     </td>
                   )}

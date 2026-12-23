@@ -27,8 +27,40 @@ export const BOOT_CHOICES = [
 
 export type BootChoice = (typeof BOOT_CHOICES)[number]['value']
 
-export function bootLabel(v: string): string {
-  return BOOT_CHOICES.find((b) => b.value === v)?.short ?? v
+export const SKI_CHOICES = [
+  { value: 'rent', short: 'Rent' },
+  { value: 'own', short: 'Own' },
+] as const
+
+export type SkiChoice = (typeof SKI_CHOICES)[number]['value']
+
+export type BookingTally = {
+  skis: number
+  rentBoots: number
+  buyBoots: number
+  /** People renting skis or boots, by how many days, shortest first. */
+  byDays: { days: number; people: number }[]
+}
+
+/** What the shop is being asked for, in the numbers its email used. Only
+    rentals count towards the days: somebody bringing both has none. */
+export function bookingTally(sizes: RentalSizes[], courseDays: number): BookingTally {
+  const byDays = new Map<number, number>()
+  for (const s of sizes) {
+    if (!rentsAnything(s)) continue
+    const n = s.rentalDays ?? courseDays
+    if (n > 0) byDays.set(n, (byDays.get(n) ?? 0) + 1)
+  }
+  return {
+    skis: sizes.filter((s) => s.skis === 'rent').length,
+    rentBoots: sizes.filter((s) => s.boots === 'rent').length,
+    buyBoots: sizes.filter((s) => s.boots === 'buy').length,
+    byDays: [...byDays].sort(([a], [b]) => a - b).map(([days, people]) => ({ days, people })),
+  }
+}
+
+export function rentsAnything(s: Pick<RentalSizes, 'skis' | 'boots'>): boolean {
+  return s.skis === 'rent' || s.boots === 'rent'
 }
 
 export function abilityLabel(v: string): string {
@@ -42,6 +74,9 @@ export type RentalSizes = {
   shoeSize: string
   skiAbility: SkiAbility
   boots: BootChoice
+  skis: SkiChoice
+  /** Days from the first course day. Null is the whole course. */
+  rentalDays: number | null
   note: string | null
   updatedAt: string
 }
@@ -51,7 +86,7 @@ export function formatHeight(inches: number): string {
   return `${Math.floor(inches / 12)}ft ${inches % 12}in`
 }
 
-const SELECT = 'date_of_birth, height_in, weight_lb, shoe_size, ski_ability, boots, note, updated_at'
+const SELECT = 'date_of_birth, height_in, weight_lb, shoe_size, ski_ability, boots, skis, rental_days, note, updated_at'
 
 type Row = {
   date_of_birth: string
@@ -60,6 +95,8 @@ type Row = {
   shoe_size: string
   ski_ability: SkiAbility
   boots: BootChoice
+  skis: SkiChoice
+  rental_days: number | null
   note: string | null
   updated_at: string
 }
@@ -72,6 +109,8 @@ function fromRow(r: Row): RentalSizes {
     shoeSize: r.shoe_size,
     skiAbility: r.ski_ability,
     boots: r.boots,
+    skis: r.skis,
+    rentalDays: r.rental_days,
     note: r.note,
     updatedAt: r.updated_at,
   }

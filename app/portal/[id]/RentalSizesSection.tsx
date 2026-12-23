@@ -3,6 +3,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadCourseRentalSizes, loadMyRentalSizes, rentalAskEmail, courseNameOf, siteUrl } from '@/lib/rental-sizes'
+import { courseDates } from '@/lib/courses'
 import { BuildOnly } from './CourseMode'
 import { SubHead, BETWEEN_BLOCKS } from './sections'
 import RentalSizesForm from './RentalSizesForm'
@@ -34,15 +35,17 @@ export default async function RentalSizesSection({
       return (
         <BuildOnly>
           <div className={BETWEEN_BLOCKS}>
-            <RentalSizesPanel instanceId={instanceId} on={false} people={[]} preview={null} statusUrl={null} canEdit />
+            <RentalSizesPanel instanceId={instanceId} on={false} people={[]} courseDays={0} preview={null} statusUrl={null} canEdit />
           </div>
         </BuildOnly>
       )
     }
-    const [people, { data: link }] = await Promise.all([
+    const [people, { data: link }, { data: offDays }] = await Promise.all([
       loadCourseRentalSizes(admin, instanceId),
-      admin.from('course_instances').select('rental_status_token').eq('id', instanceId).single(),
+      admin.from('course_instances').select('rental_status_token, starts_at, ends_at').eq('id', instanceId).single(),
+      admin.from('instance_off_days').select('off_date, end_date').eq('instance_id', instanceId),
     ])
+    const courseDays = courseDates(link?.starts_at ?? null, link?.ends_at ?? null, offDays ?? []).length
     const statusUrl = staffCanEdit && link?.rental_status_token
       ? `${siteUrl()}/rental-status/${link.rental_status_token}`
       : null
@@ -53,7 +56,7 @@ export default async function RentalSizesSection({
     return (
       <div className={BETWEEN_BLOCKS}>
         <SubHead title="Ski rental sizes" note="What the rental shop needs for each skier" />
-        <RentalSizesPanel instanceId={instanceId} on people={people} preview={preview} statusUrl={statusUrl} canEdit={staffCanEdit} />
+        <RentalSizesPanel instanceId={instanceId} on people={people} courseDays={courseDays} preview={preview} statusUrl={statusUrl} canEdit={staffCanEdit} />
       </div>
     )
   }
