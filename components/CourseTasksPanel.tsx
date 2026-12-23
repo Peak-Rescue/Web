@@ -23,6 +23,7 @@ import TaskDocChip from '@/components/TaskDocChip'
 import UploadNameDialog from '@/components/UploadNameDialog'
 import AddLinkDialog from '@/components/AddLinkDialog'
 import { useUnsavedGuard, withSaveTimeout } from '@/components/useUnsavedGuard'
+import { useTicks } from '@/components/useTicks'
 import TrashIcon from '@/components/TrashIcon'
 import InfoHint from '@/components/InfoHint'
 
@@ -238,8 +239,12 @@ export default function CourseTasksPanel({
     </div>
   )
 
-  const open = tasks.filter((t) => t.status === 'open')
-  const done = tasks.filter((t) => t.status === 'done')
+  const { isDone: isTicked, tick } = useTicks(
+    new Map(tasks.map((t) => [t.id, t.status === 'done'])),
+    setError
+  )
+  const open = tasks.filter((t) => !isTicked(t.id))
+  const done = tasks.filter((t) => isTicked(t.id))
 
   function run(fn: () => Promise<void>, id?: string) {
     setError(null)
@@ -416,7 +421,7 @@ export default function CourseTasksPanel({
   }
 
   function renderTaskRow(t: CourseTask) {
-    const isDone = t.status === 'done'
+    const isDone = isTicked(t.id)
     const canToggle = canManage || isOn(t)
     const canEditNotes = canManage || isOn(t)
     const detailsOpen = openDetailsId === t.id
@@ -427,7 +432,10 @@ export default function CourseTasksPanel({
           type="checkbox"
           checked={isDone}
           disabled={!canToggle || isBusy(t.id)}
-          onChange={(e) => run(() => setTaskStatus(instanceId, t.id, e.target.checked), t.id)}
+          onChange={(e) => {
+            const next = e.target.checked
+            tick(t.id, next, () => setTaskStatus(instanceId, t.id, next))
+          }}
           className="accent-teal-600 size-4 shrink-0 disabled:opacity-40"
         />
         <button onClick={() => toggleDetails(t)} className="min-w-0 flex-1 text-left group">

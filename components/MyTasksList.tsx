@@ -19,6 +19,7 @@ import { TaskNotesField } from '@/components/TaskNotes'
 import TaskDocChip from '@/components/TaskDocChip'
 import UploadNameDialog from '@/components/UploadNameDialog'
 import AddLinkDialog from '@/components/AddLinkDialog'
+import { useTicks } from '@/components/useTicks'
 
 // "Your open tasks" on the portal home — same task rows as the course pages,
 // with the same notes and attachments (shared data, so edits show both places).
@@ -31,7 +32,6 @@ import AddLinkDialog from '@/components/AddLinkDialog'
 export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[]; done?: MyOpenTask[] }) {
   const router = useRouter()
   const [, startTransition] = useTransition()
-  const [busyId, setBusyId] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [notesDraft, setNotesDraft] = useState('')
   const [notesStatus, setNotesStatus] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
@@ -63,17 +63,14 @@ export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[];
   const uploadTaskRef = useRef<MyOpenTask | null>(null)
   const notesFieldRef = useRef<HTMLTextAreaElement>(null)
 
-  function run(fn: () => Promise<void>, id?: string) {
+  function run(fn: () => Promise<void>) {
     setError(null)
-    if (id) setBusyId(id)
     startTransition(async () => {
       try {
         await fn()
         router.refresh()
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Something went wrong')
-      } finally {
-        setBusyId(null)
       }
     })
   }
@@ -162,10 +159,22 @@ export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[];
     }
   }
 
+  const { isDone, tick } = useTicks(
+    new Map([...tasks.map((t) => [t.id, false] as const), ...done.map((t) => [t.id, true] as const)]),
+    setError
+  )
+  const shownDone = [...tasks.filter((t) => isDone(t.id)), ...done.filter((t) => isDone(t.id))]
+  const shownOpen = tasks.filter((t) => !isDone(t.id))
+  // One coming back goes in with its own course, not under a second heading.
+  for (const t of done.filter((d) => !isDone(d.id))) {
+    const at = shownOpen.findLastIndex((o) => o.instance_id === t.instance_id)
+    shownOpen.splice(at < 0 ? shownOpen.length : at + 1, 0, t)
+  }
+
   // Tasks arrive sorted by course start date, so consecutive rows for the
   // same course collapse into one header group.
   const groups: { instanceId: string | null; first: MyOpenTask; items: MyOpenTask[] }[] = []
-  for (const t of tasks) {
+  for (const t of shownOpen) {
     const last = groups[groups.length - 1]
     if (last && last.instanceId === t.instance_id) last.items.push(t)
     else groups.push({ instanceId: t.instance_id, first: t, items: [t] })
@@ -187,8 +196,7 @@ export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[];
             <input
               type="checkbox"
               checked={ticked}
-              disabled={busyId === t.id}
-              onChange={() => run(() => setTaskStatus(t.instance_id, t.id, !ticked), t.id)}
+              onChange={() => tick(t.id, !ticked, () => setTaskStatus(t.instance_id, t.id, !ticked))}
               className="accent-teal-600 size-4 shrink-0 disabled:opacity-40"
             />
             <button onClick={() => toggle(t)} className="min-w-0 flex-1 text-left group">
@@ -238,8 +246,8 @@ export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[];
                     key={d.id}
                     doc={d}
                     canEdit
-                    onRename={(name) => run(() => renameTaskDoc(t.instance_id, t.id, d.id, name), t.id)}
-                    onDelete={() => run(() => deleteTaskDoc(t.instance_id, t.id, d.id), t.id)}
+                    onRename={(name) => run(() => renameTaskDoc(t.instance_id, t.id, d.id, name))}
+                    onDelete={() => run(() => deleteTaskDoc(t.instance_id, t.id, d.id))}
                   />
                 ))}
                 <button
@@ -326,17 +334,17 @@ export default function MyTasksList({ tasks, done = [] }: { tasks: MyOpenTask[];
           {g.items.map((t) => renderTask(t))}
         </div>
       ))}
-      {done.length > 0 && (
+      {shownDone.length > 0 && (
         <details className="group">
           <summary className="cursor-pointer list-none px-4 py-2 flex items-center gap-2 text-xs text-zinc-600 hover:text-zinc-400 transition-colors select-none">
             <span aria-hidden className="transition-transform group-open:rotate-90">▶</span>
-            {done.length} done
+            {shownDone.length} done
             <span className="text-zinc-700">
-              {done.some((t) => !t.instance_id) ? 'recently or on courses still to come' : 'on courses still to come'}
+              {shownDone.some((t) => !t.instance_id) ? 'recently or on courses still to come' : 'on courses still to come'}
             </span>
           </summary>
           <div className="divide-y divide-zinc-800 border-t border-zinc-800">
-            {done.map((t) => renderTask(t, true))}
+            {shownDone.map((t) => renderTask(t, true))}
           </div>
         </details>
       )}
