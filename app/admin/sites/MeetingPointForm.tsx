@@ -8,6 +8,7 @@ import { type Venue } from '@/lib/library'
 import TrashIcon from '@/components/TrashIcon'
 import { errorFrom } from '@/lib/action-result'
 import PinField from '@/components/PinField'
+import InfoHint from '@/components/InfoHint'
 
 const input = 'w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:border-zinc-500'
 const label = 'block text-[11px] text-zinc-500 mb-1'
@@ -18,7 +19,7 @@ const label = 'block text-[11px] text-zinc-500 mb-1'
 // often serves several canyons, so correcting it here corrects every one.
 export default function MeetingPointForm({
   point,
-  venues,
+  venues = [],
   onDone,
   /** Making a new one for a canyon rather than changing an existing one. It
       becomes that canyon's usual as it is saved. */
@@ -26,12 +27,16 @@ export default function MeetingPointForm({
   /** Making a new one for a venue alone: any of its days can pick it, and no
       canyon is claimed for it. */
   forVenue,
+  /** Opened on a course day, to fix what it says. Which venue it belongs to,
+      retiring it and deleting it are library decisions and stay on the shelf. */
+  inPlace = false,
 }: {
   point: MeetingPointRecord | null
-  venues: Venue[]
+  venues?: Venue[]
   onDone: (id?: string) => void
   forSite?: { id: string; venueId: string | null }
   forVenue?: string
+  inPlace?: boolean
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
@@ -56,17 +61,22 @@ export default function MeetingPointForm({
 
   return (
     <div className="rounded border border-zinc-800 bg-zinc-950/60 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div>
-        <label className={label}>Name</label>
-        <input className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+      <div className={inPlace ? 'sm:col-span-2' : ''}>
+        <span className={label}>
+          <span className="inline-flex items-center gap-1">
+            Name
+            {inPlace && <InfoHint below text="This is the shared meeting point. A change here shows on every course that meets here, and emails nobody." />}
+          </span>
+        </span>
+        <input aria-label="Name" className={input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
       </div>
-      <div>
+      {!inPlace && <div>
         <label className={label}>Venue</label>
         <select className={input} value={form.venue_id} onChange={(e) => setForm({ ...form, venue_id: e.target.value })}>
           <option value="">— none —</option>
           {venues.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
         </select>
-      </div>
+      </div>}
       <div className="sm:col-span-2">
         <label className={label}>Directions</label>
         <textarea
@@ -125,7 +135,8 @@ export default function MeetingPointForm({
           onClick={() =>
             run(async () => {
               if (point) {
-                await updateMeetingPoint(point.id, { ...form, links })
+                const { venue_id, ...words } = form
+                await updateMeetingPoint(point.id, { ...words, links, ...(inPlace ? {} : { venue_id }) })
                 onDone()
                 return
               }
@@ -139,7 +150,7 @@ export default function MeetingPointForm({
         >
           {busy ? 'Saving…' : point ? 'Save' : 'Add meeting point'}
         </button>
-        {point && (
+        {point && !inPlace && (
           <button
             onClick={() => run(() => updateMeetingPoint(point.id, { active: !point.active }))}
             disabled={busy}
@@ -151,7 +162,7 @@ export default function MeetingPointForm({
         <button onClick={() => onDone()} disabled={busy} className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
           Cancel
         </button>
-        {point && (
+        {point && !inPlace && (
         <button
           onClick={() => {
             if (confirm(

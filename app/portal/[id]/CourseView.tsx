@@ -3059,7 +3059,6 @@ export default async function CourseView({
                               venueId={d.sites?.venue_id ?? (inst.venue_id as string | null) ?? null}
                               venueName={d.sites ? d.sites.venues?.name ?? null : (venueRow?.name as string | undefined) ?? null}
                               regionCode={d.sites?.venues?.region_code ?? (inst.region as string | null) ?? null}
-                              editPlaceHref={showAsAdmin && d.site_id ? `/admin/sites#site-${d.site_id}` : null}
                               // What the morning reads as, worked out once by
                               // the same resolver the PDF uses.
                               resolved={{ name: m.placeName, point: m.point, from: m.pointFrom, coords: m.coords, note: m.note }}

@@ -11,6 +11,8 @@ import { pinFromCoords } from '@/lib/pin'
 import { errorFrom } from '@/lib/action-result'
 import { Linkified, shortUrl, urlsIn } from '@/lib/linkify'
 import CloseButton from '@/components/CloseButton'
+import PencilIcon from '@/components/PencilIcon'
+import MeetingPointForm from '@/app/admin/sites/MeetingPointForm'
 import type { MeetingLink, MeetingFile } from '@/lib/meeting-details'
 import type { UpdateLink, UpdateAttachment, UpdateAudience } from './update-actions'
 import type { NotifyCounts } from '@/lib/course-notify'
@@ -62,7 +64,6 @@ export default function MeetingDetails({
   venueId = null,
   venueName = null,
   regionCode = null,
-  editPlaceHref = null,
   resolved,
   meetingTime,
   links,
@@ -114,8 +115,6 @@ export default function MeetingDetails({
   /** The day's region — its canyon's venue's, or the course's — so the
       picker offers meetups nearby and not the whole library. */
   regionCode?: string | null
-  /** Where the usual meetup is edited, for those who may. */
-  editPlaceHref?: string | null
   /** What the morning reads as, from `resolveDayMeeting`. */
   resolved: {
     name: string | null
@@ -211,6 +210,37 @@ export default function MeetingDetails({
   // form looking emptier than the page it opened from, with the directions
   // and the pin that were just on screen nowhere to be seen.
   const pickedMeetup = elsewhere ? null : pointId ? pickable.find((p) => p.id === pointId) ?? null : siteMeetup
+  // The meeting point itself, fixed where it is read. It used to be a link to
+  // the sites page, then the canyon, then the meetup inside it — four presses
+  // to correct a sentence that was already on screen.
+  const [editingPlace, setEditingPlace] = useState(false)
+  const shownMeetup =
+    resolved.from === 'site-meetup' ? siteMeetup
+    : resolved.from === 'day-meetup'
+      ? (siteMeetup?.id === meetingPointId ? siteMeetup : meetingPoints.find((p) => p.id === meetingPointId) ?? null)
+    : null
+  const placeForm = (p: Meetup) => (
+    <MeetingPointForm
+      key={p.id}
+      inPlace
+      point={{
+        id: p.id, name: p.name, venue_id: p.venue_id ?? null,
+        directions: p.directions ?? null, coords: p.coords ?? null, links: p.links ?? [], active: true,
+      }}
+      onDone={() => setEditingPlace(false)}
+    />
+  )
+  const editPlace = (p: Meetup) => (
+    <button
+      type="button"
+      onClick={() => setEditingPlace(true)}
+      aria-label={`Edit ${p.name}`}
+      className="shrink-0 inline-flex items-center gap-1 rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors"
+    >
+      <PencilIcon />
+      Edit
+    </button>
+  )
   const [filing, setFiling] = useState(false)
   const loadingOpts = useRef(false)
   // The filing form's draft. Null while closed. venueId stays undefined until
@@ -439,7 +469,7 @@ export default function MeetingDetails({
     setDraftLinks(links)
     setLinkDraft('')
     setDraftFiles(files.map(({ path, filename }) => ({ path, filename })))
-    setFileDraft(null)
+    setFileDraft(null); setEditingPlace(false)
     setError(null); setEditing(false)
   }
 
@@ -466,11 +496,6 @@ export default function MeetingDetails({
           <label className="block">
             <span className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-zinc-500 mb-1">
               Meet at
-              {editPlaceHref && !pointId && siteMeetup && (
-                <a href={editPlaceHref} className="normal-case tracking-normal text-zinc-500 hover:text-white transition-colors">
-                  Edit {siteMeetup.name}
-                </a>
-              )}
             </span>
             <select
               value={pointId}
@@ -478,6 +503,7 @@ export default function MeetingDetails({
                 // Changing where we meet closes any half-written meetup: it
                 // was about the words in the box, and the box has moved on.
                 if (fileDraft) setFileDraft(null)
+                setEditingPlace(false)
                 setPointId(e.target.value)
               }}
               className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-zinc-500"
@@ -498,8 +524,10 @@ export default function MeetingDetails({
               {siteMeetup && <option value={ELSEWHERE}>New meeting point…</option>}
             </select>
           </label>
-            {pickedMeetup && (pickedMeetup.directions || pickedMeetup.coords || pickedMeetup.links?.length) && (
+            {pickedMeetup && editingPlace && <div className="mt-2">{placeForm(pickedMeetup)}</div>}
+            {pickedMeetup && !editingPlace && (canFileToLibrary || pickedMeetup.directions || pickedMeetup.coords || pickedMeetup.links?.length) && (
               <div className="mt-2 px-3 py-2 rounded border border-zinc-800 bg-zinc-950/60 space-y-1.5">
+                {canFileToLibrary && <div className="flex justify-end">{editPlace(pickedMeetup)}</div>}
                 {pickedMeetup.directions && (
                   <p className="text-sm text-zinc-400 whitespace-pre-line">
                     <Linkified text={pickedMeetup.directions} />
@@ -783,14 +811,18 @@ export default function MeetingDetails({
 
   const readout = isSet ? (
     <div className="space-y-3">
+    {editingPlace && shownMeetup && placeForm(shownMeetup)}
     <dl className="grid sm:grid-cols-2 gap-3">
-      {shownPoint && (
+      {shownPoint && !(editingPlace && shownMeetup) && (
         // Spans the row when it runs past a line: a paragraph set in a half
         // width column beside a single time is a column of two-word lines.
         <div className={`px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 ${
           (directions?.length ?? 0) > 80 || directions?.includes('\n') ? 'sm:col-span-2' : ''
         }`}>
-          <dt className="text-[11px] uppercase tracking-wide text-zinc-500">Where</dt>
+          <dt className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+            <span className="uppercase tracking-wide">Where</span>
+            {canFileToLibrary && shownMeetup && editPlace(shownMeetup)}
+          </dt>
           {resolved.name && <dd className="text-sm text-zinc-200 mt-0.5">{resolved.name}</dd>}
           {/* Typed over several lines, read back over several lines — and a
               URL typed into the middle of them is followed, not retyped. */}
@@ -887,7 +919,7 @@ export default function MeetingDetails({
               is what this block exists to prevent, so the quiet save stays the
               one you have to ask for. */}
           <button
-            onClick={() => { setResult(null); setTell(true); setEditing(true) }}
+            onClick={() => { setResult(null); setTell(true); setEditingPlace(false); setEditing(true) }}
             className="inline-flex items-center gap-1.5 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors"
           >
             <svg
