@@ -169,6 +169,18 @@ export function missingCosts(input: {
   })
 }
 
+type Option = { title: string; chosen?: boolean; estimate_id?: string | null }
+
+/** The COAs behind what the client took from a quote that offered several.
+    Two options taken are two plans to pay for, not one. Options stored before
+    they carried an id are matched by name. Null when nothing was picked. */
+export function chosenCoas<T extends { id: string; title: string | null }>(options: Option[] | null, coas: T[]): T[] | null {
+  const picked = (options ?? []).filter((o) => o.chosen)
+  if (picked.length === 0) return null
+  const found = picked.map((o) => coas.find((c) => (o.estimate_id ? c.id === o.estimate_id : c.title === o.title)))
+  return found.every((c) => c !== undefined) ? found : null
+}
+
 /** Where a course's invoices have got to. A resend of the same invoice is the
     same invoice, so whichever copy got furthest speaks for both; past that,
     one unpaid invoice leaves the course unpaid. */

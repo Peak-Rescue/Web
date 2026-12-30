@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { canSeePnl } from '@/lib/pnl-access'
 import {
-  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, countCourse, countSection, gearCost, invoiceState, isCounted, pnlKind,
+  DEFAULT_FILTERS, billedTotal, chosenCoas, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, countCourse, countSection, gearCost, invoiceState, isCounted, pnlKind,
   repeatedExpenses, settleFlags, totalsOf, type PnlCourse,
 } from '@/lib/pnl'
 import { COURSE_STATUSES } from '@/lib/course-status'
@@ -97,6 +97,14 @@ describe('the numbers', () => {
     expect(invoiceState([r('paid'), r('invoiced')], true)).toBe('paid')
     expect(invoiceState([r('paid'), r('invoiced', 50)], true)).toBe('invoiced')
     expect(invoiceState([r('paid'), r('sent', 50)], true)).toBe('invoiced')
+  })
+  it('plans for every option the client took', () => {
+    const coas = [{ id: 'a', title: 'Jackson' }, { id: 'b', title: 'Tucson' }, { id: 'c', title: 'Swift water' }]
+    expect(chosenCoas(null, coas)).toBeNull()
+    expect(chosenCoas([{ title: 'Jackson' }], coas)).toBeNull()
+    expect(chosenCoas([{ title: 'Swift water', chosen: true }, { title: 'Jackson', chosen: true }, { title: 'Tucson', chosen: false }], coas)?.map((c) => c.id)).toEqual(['c', 'a'])
+    expect(chosenCoas([{ title: 'Renamed', chosen: true, estimate_id: 'b' }], coas)?.map((c) => c.id)).toEqual(['b'])
+    expect(chosenCoas([{ title: 'Jackson', chosen: true }, { title: 'Gone', chosen: true }], coas)).toBeNull()
   })
   it('counts gear at the client price only where our cost is unknown', () => {
     expect(gearCost({ clientTotal: 1000, costedRevenue: 0, cost: 0 })).toEqual({ known: 0, unknown: 1000 })

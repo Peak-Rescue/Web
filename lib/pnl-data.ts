@@ -15,7 +15,7 @@ import { courseShortName, dayShift } from '@/lib/courses'
 import { fmtMoney, round2 } from '@/lib/expenses'
 import { orderProfit, orderTotal } from '@/lib/gear-orders'
 import {
-  billedTotal, gearCost, hasRun, invoiceState, missingCosts, pnlKind, repeatedExpenses, settleFlags,
+  billedTotal, chosenCoas, gearCost, hasRun, invoiceState, missingCosts, pnlKind, repeatedExpenses, settleFlags,
   type PnlCourse, type PnlFlag, type PnlGroup, type PnlLine,
 } from '@/lib/pnl'
 
@@ -77,8 +77,8 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     all(admin, 'profiles', 'id, first_name, last_name'),
     all(admin, 'instance_instructors', 'id, instance_id, instructors(id, name, paid_for_days)'),
     all(admin, 'clients', 'id, parent_id, name, is_group'),
-    all(admin, 'course_quotes', 'id, instance_id, estimate_id, quote_seq, status, total, archived_at'),
-    all(admin, 'course_estimates', 'id, instance_id, archived_at, created_at, estimate_items(label, qty, rate)'),
+    all(admin, 'course_quotes', 'id, instance_id, estimate_id, quote_seq, status, total, options, archived_at'),
+    all(admin, 'course_estimates', 'id, instance_id, title, archived_at, created_at, estimate_items(label, qty, rate)'),
     all(admin, 'invoice_requests', 'id, instance_id, status, amount, quote_number'),
     all(admin, 'gear_orders', 'id, for_instance_id, status, title, discount_percent, cost_percent, gear_order_lines(qty_wanted, qty_offered, removed, unit_price, discount_percent, cost_percent)'),
     admin.from('pnl_flag_dismissals').select('instance_id, flag_key').limit(PAGE),
@@ -249,6 +249,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
           quote_seq: q.quote_seq as number,
           status: q.status as string,
           total: Number(q.total ?? 0),
+          options: (q.options ?? null) as { title: string; chosen?: boolean; estimate_id?: string | null }[] | null,
           archived_at: str(q.archived_at),
         }))
         .sort((a, b) => b.quote_seq - a.quote_seq)
@@ -259,9 +260,14 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
         .map((e) => ({
           id: e.id as string,
+          title: str(e.title),
           items: ((e.estimate_items ?? []) as Row[]).map((i) => ({ label: i.label as string, amount: round2((num(i.qty) ?? 0) * Number(i.rate)) })),
         }))
-      const coa = pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)?.items ?? []
+      const coa = (chosenCoas(quote?.options ?? null, coas) ?? [pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)])
+        .flatMap((e) => e?.items ?? [])
+      // A quote of several options has no total until one is picked.
+      const unpicked = quote ? undefined : quoteRows.find((q) =>
+        !q.archived_at && !['declined', 'expired'].includes(q.status) && q.options?.length && !q.options.some((o) => o.chosen))
 
       // Internal work is not billed and a cancelled course owes no answers.
       const asks = kind !== 'internal' && when.status !== 'cancelled'
@@ -270,6 +276,12 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         found.push({
           key: `quote:${quote!.id}:${quoted}`, label: 'Revenue', side: 'revenue', amount: quoted, blocks: false,
           text: `Not invoiced yet. ${quoteSays}`, fix: { kind: 'invoiced', suggest: quoted },
+        })
+      } else if (asks && actualRevenue === 0 && unpicked) {
+        found.push({
+          key: 'invoice', label: 'Revenue', side: 'revenue', blocks: true,
+          text: `Quote ${unpicked.quote_seq} has ${unpicked.options!.length} options and none is picked. Mark it accepted with what they took.`,
+          fix: { kind: 'link', href: pricingHref, label: 'Open pricing' },
         })
       } else if (asks && actualRevenue === 0) {
         found.push({ key: 'invoice', label: 'Revenue', side: 'revenue', blocks: true, text: ['No invoice entered.', quoteSays].filter(Boolean).join(' '), fix: { kind: 'invoiced', suggest: null } })
