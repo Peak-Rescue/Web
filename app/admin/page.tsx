@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { canSeePnl } from '@/lib/pnl-access'
 import { createAdminClient } from '@/lib/supabase/admin'
 import Link from 'next/link'
 import MyTasksList from '@/components/MyTasksList'
@@ -485,6 +486,18 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </svg>
       ),
     },
+    // Two people's door, not every admin's (lib/pnl-access.ts).
+    ...(canSeePnl(user.id, profile?.role) ? [{
+      title: 'Profit & Loss',
+      desc: 'What every course brought in, what it cost and what was left',
+      href: '/admin/pnl',
+      section: 'admin' as const,
+      icon: (
+        <svg {...svgProps}>
+          <path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-7"/>
+        </svg>
+      ),
+    }] : []),
     {
       title: 'Clients',
       desc: 'Who we train, filed so the same team is found again rather than added twice',
