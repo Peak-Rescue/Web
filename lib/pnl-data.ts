@@ -13,9 +13,9 @@ import {
 import { pickBillableQuote, pickSeedCoa } from '@/lib/billing-handoff'
 import { courseShortName, dayShift } from '@/lib/courses'
 import { fmtMoney, round2 } from '@/lib/expenses'
-import { orderTotal } from '@/lib/gear-orders'
+import { orderProfit, orderTotal } from '@/lib/gear-orders'
 import {
-  billedTotal, hasRun, missingCosts, plannedStandIn, pnlKind, repeatedExpenses, settleFlags,
+  billedTotal, gearCost, hasRun, invoiceState, missingCosts, pnlKind, repeatedExpenses, settleFlags,
   type PnlCourse, type PnlFlag, type PnlGroup, type PnlLine,
 } from '@/lib/pnl'
 
@@ -80,7 +80,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     all(admin, 'course_quotes', 'id, instance_id, estimate_id, quote_seq, status, total, archived_at'),
     all(admin, 'course_estimates', 'id, instance_id, archived_at, created_at, estimate_items(label, qty, rate)'),
     all(admin, 'invoice_requests', 'id, instance_id, status, amount, quote_number'),
-    all(admin, 'gear_orders', 'id, for_instance_id, status, title, discount_percent, gear_order_lines(qty_wanted, qty_offered, removed, unit_price, discount_percent)'),
+    all(admin, 'gear_orders', 'id, for_instance_id, status, title, discount_percent, cost_percent, gear_order_lines(qty_wanted, qty_offered, removed, unit_price, discount_percent, cost_percent)'),
     admin.from('pnl_flag_dismissals').select('instance_id, flag_key').limit(PAGE),
   ])
   if (overrideRes.error || orgRes.error || dismissals.error) {
@@ -165,6 +165,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     .map((c): PnlCourse => {
       const id = c.id as string
       const found: PnlFlag[] = []
+      const waved = dismissedBy.get(id) ?? new Set<string>()
       const when = { status: c.status as string, startsAt: str(c.starts_at), endsAt: str(c.ends_at) }
       const ran = hasRun(when, today)
       const sector = sectorOf(str(c.client_id))
@@ -198,7 +199,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         invoiced: invoiced ?? 0,
       })
       const expenseLine = (l: ActualExpenseLine): PnlLine => ({ label: expenseLineLabel(l), note: l.personName, amount: l.amount })
-      const typedLine = (l: TypedCostLine): PnlLine => ({ label: l.description?.trim() || 'Cost', note: l.cardholder ?? null, amount: l.amount })
+      const typedLine = (l: TypedCostLine): PnlLine => ({ label: l.description?.trim() || 'Cost', note: l.cardholder ?? null, amount: l.amount, flag: `planned:${l.id}:${l.amount}` })
       const booked: PnlGroup[] = rolled.accounts
         .filter((a) => a.total !== 0)
         .map((a) => ({ label: a.account.label, total: a.total, lines: [...a.typedLines.map(typedLine), ...a.expenseLines.map(expenseLine)] }))
@@ -229,9 +230,8 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       }
 
       // ── What came in ──
-      const billed = billedTotal(
-        (requestsBy.get(id) ?? []).map((r) => ({ status: r.status as string, amount: Number(r.amount ?? 0), quote_number: str(r.quote_number) }))
-      )
+      const asked = (requestsBy.get(id) ?? []).map((r) => ({ status: r.status as string, amount: Number(r.amount ?? 0), quote_number: str(r.quote_number) }))
+      const billed = billedTotal(asked)
       const entered = invoiced !== null && invoiced > 0 ? invoiced : 0
       const actualRevenue = round2(entered || billed.total)
       const actualFrom = entered ? 'Invoiced, from actuals' : billed.total > 0 ? 'Sent to Harken' : 'No invoice yet'
@@ -239,7 +239,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       // ── What looks wrong ──
       //
       // The quote and the COA are read from here down: to notice things, and
-      // to stand in for actuals nobody has started.
+      // to stand in for a side of the books nobody has started.
       const pricingHref = `/portal/${id}?open=pricing`
       const open = { kind: 'link' as const, href: pricingHref, label: 'Open actuals' }
       const quoteRows = (quotesBy.get(id) ?? [])
@@ -261,47 +261,44 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
           id: e.id as string,
           items: ((e.estimate_items ?? []) as Row[]).map((i) => ({ label: i.label as string, amount: round2((num(i.qty) ?? 0) * Number(i.rate)) })),
         }))
-      const planned = pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)?.items ?? []
+      const coa = pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)?.items ?? []
 
       // Internal work is not billed and a cancelled course owes no answers.
       const asks = kind !== 'internal' && when.status !== 'cancelled'
-      const plan = asks ? plannedStandIn({
-        invoiced, billed: billed.total,
-        entries: expenseLines.length + payLines.length + typedLines.length,
-        quoteTotal: quote?.total ?? 0, planned,
-      }) : null
-      const revenue = plan?.revenue ?? actualRevenue
-      const costs = plan?.costs ?? rolled.costsTotal
-      if (plan) {
+      const quoted = asks && invoiced === null && billed.total === 0 && quote ? quote.total : 0
+      if (quoted > 0) {
         found.push({
-          key: 'planned', blocks: false,
-          text: `Actuals not started. These are the planned numbers. ${quoteSays}`,
-          fix: open,
+          key: `quote:${quote!.id}:${quoted}`, label: 'Revenue', side: 'revenue', amount: quoted, blocks: false,
+          text: `Not invoiced yet. ${quoteSays}`, fix: { kind: 'invoiced', suggest: quoted },
         })
+      } else if (asks && actualRevenue === 0) {
+        found.push({ key: 'invoice', label: 'Revenue', side: 'revenue', blocks: true, text: ['No invoice entered.', quoteSays].filter(Boolean).join(' '), fix: { kind: 'invoiced', suggest: null } })
       }
-      if (asks && revenue === 0) {
+      const costsStarted = expenseLines.length + payLines.length + typedLines.length > 0
+      const plannedLines = asks && !costsStarted ? coa.filter((p) => p.amount !== 0).map((p): PnlLine => ({ label: p.label, note: null, amount: p.amount })) : []
+      const planned = { key: 'planned-costs', total: round2(plannedLines.reduce((t, l) => t + l.amount, 0)) }
+      if (planned.total > 0) {
         found.push({
-          key: 'invoice', blocks: true,
-          text: ['No invoice entered.', quoteSays].filter(Boolean).join(' '),
-          fix: { kind: 'invoiced', suggest: quote?.status === 'accepted' ? quote.total : null },
+          key: planned.key, label: 'Planned costs', side: 'cost', amount: planned.total, blocks: false,
+          text: 'No actual costs entered. This is the plan, and the first real cost replaces it.', fix: open,
         })
       }
       if (asks && entered && billed.total > 0 && entered !== billed.total) {
         found.push({
-          key: `invoiced:${entered}:${billed.total}`, blocks: false,
+          key: `invoiced:${entered}:${billed.total}`, label: 'Revenue', side: 'revenue', blocks: false,
           text: `The actuals say ${fmtMoney(entered)} invoiced. Harken was asked for ${fmtMoney(billed.total)}.`,
           fix: { kind: 'invoiced', suggest: billed.total },
         })
       } else if (asks && !ran && entered && quote && quote.total !== entered) {
         found.push({
-          key: `invoiced:${entered}:${quote.id}:${quote.total}`, blocks: false,
+          key: `invoiced:${entered}:${quote.id}:${quote.total}`, label: 'Revenue', side: 'revenue', blocks: false,
           text: `The actuals say ${fmtMoney(entered)} invoiced. ${quoteSays}`,
           fix: { kind: 'invoiced', suggest: quote.total },
         })
       }
       if (billed.repeated) {
         found.push({
-          key: 'rebilled', blocks: false,
+          key: 'rebilled', label: 'Invoice', side: 'revenue', blocks: false,
           text: 'Sent to Harken twice for the same amount. Counted once.',
           fix: { kind: 'link', href: '/admin/billing', label: 'Open billing' },
         })
@@ -312,16 +309,17 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       const paidIds = new Set(payLines.map((l) => l.instructor_id))
       const unpaid = crew.filter((p) => p.paid_for_days !== false && !paidIds.has(p.id))
       const crewWide = payLines.some((l) => !l.instructor_id && l.amount !== 0)
-      if (asks && !plan && ran && rolled.payTotal === 0 && (crew.length === 0 || unpaid.length > 0)) {
-        found.push({ key: 'pay', blocks: true, text: 'No instructor pay entered.', fix: open })
-      } else if (asks && !plan && ran && unpaid.length > 0 && !crewWide) {
+      if (asks && ran && costsStarted && rolled.payTotal === 0 && (crew.length === 0 || unpaid.length > 0)) {
+        found.push({ key: 'pay', label: 'Instructor pay', side: 'cost', blocks: false, text: 'None entered.', fix: open })
+      } else if (asks && ran && costsStarted && unpaid.length > 0 && !crewWide) {
         found.push({
-          key: `pay:${unpaid.map((p) => p.id).sort().join()}`, blocks: false,
-          text: `No pay entered for ${unpaid.map((p) => p.name).join(', ')}.`, fix: open,
+          key: `pay:${unpaid.map((p) => p.id).sort().join()}`, label: 'Instructor pay', side: 'cost', blocks: false,
+          text: `None entered for ${unpaid.map((p) => p.name).join(', ')}.`, fix: open,
         })
       }
-      if (asks && !plan && !ran && rolled.costsTotal === 0) {
-        found.push({ key: 'costs', blocks: true, text: 'Nothing booked yet.', fix: open })
+      // With no costs and no plan the whole invoice would read as profit.
+      if (asks && rolled.costsTotal === 0 && planned.total <= 0) {
+        found.push({ key: 'costs', label: 'Costs', side: 'cost', blocks: true, text: 'Nothing entered, and no plan to go by.', fix: open })
       }
 
       // Kit the client was priced for this course. Bought or not is a thing
@@ -330,30 +328,38 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       const hasGear = typedForMatch.some((l) => l.amount !== 0 && /gear purchase/i.test(l.description ?? ''))
         || missingCosts({ planned: [{ label: 'gear', amount: 1 }], typed: typedForMatch, expenseCategories: [] }).length === 0
       let gearAsked = false
+      const gearLines: PnlLine[] = []
       for (const o of asks ? ordersBy.get(id) ?? [] : []) {
         if (o.status === 'draft' || hasGear) continue
-        const { total } = orderTotal(
-          ((o.gear_order_lines ?? []) as Row[]).map((l) => ({
-            qty: num(l.qty_wanted) ?? num(l.qty_offered), removed: Boolean(l.removed),
-            unit_price: num(l.unit_price), discount_percent: num(l.discount_percent),
-          })),
-          num(o.discount_percent)
-        )
+        const lines = ((o.gear_order_lines ?? []) as Row[]).map((l) => ({
+          qty: num(l.qty_wanted) ?? num(l.qty_offered), removed: Boolean(l.removed),
+          unit_price: num(l.unit_price), discount_percent: num(l.discount_percent), cost_percent: num(l.cost_percent),
+        }))
+        const { total } = orderTotal(lines, num(o.discount_percent))
         if (total <= 0) continue
         gearAsked = true
-        found.push({
-          key: `gear:${o.id}:${total}`, blocks: false,
-          text: `“${str(o.title) ?? 'A gear order'}” is ${fmtMoney(total)} to the client. No gear purchase is in the actuals.`,
-          fix: { kind: 'cost', description: `Gear purchase: ${str(o.title) ?? 'client order'}`, accountId: accountNamed('Materials') },
-        })
+        const made = orderProfit(lines, num(o.discount_percent), num(o.cost_percent))
+        const { known, unknown } = gearCost({ clientTotal: total, costedRevenue: made.revenue, cost: made.cost })
+        const title = str(o.title) ?? 'Gear order'
+        const href = `/admin/gear/orders/${o.id}`
+        if (known > 0) gearLines.push({ label: title, note: 'our cost, from the gear page', amount: known, href })
+        if (made.uncosted > 0) {
+          found.push({
+            key: `gear:${o.id}:${unknown}`, label: title, side: 'cost', amount: unknown, blocks: false,
+            text: known > 0
+              ? `We do not know what we paid for ${made.uncosted} of the items. They count at the client’s price until then.`
+              : 'We do not know what we paid. It counts at the client’s price until then.',
+            fix: { kind: 'link', href, label: 'Enter our cost' },
+          })
+        }
       }
 
       if (asks && rolled.costsTotal !== 0 && (ran || (when.startsAt && when.startsAt <= askUntil))) {
-        for (const m of missingCosts({ planned, typed: typedForMatch, expenseCategories: expenseLines.map((l) => l.category) })) {
+        for (const m of missingCosts({ planned: coa, typed: typedForMatch, expenseCategories: expenseLines.map((l) => l.category) })) {
           if (m.key === 'gear' && (gearAsked || hasGear)) continue
           found.push({
-            key: m.key, blocks: false,
-            text: `${m.label} was planned. None is in the actuals.`,
+            key: m.key, label: m.label, side: 'cost', blocks: false,
+            text: 'Planned, but nothing is entered.',
             fix: { kind: 'cost', description: m.label, accountId: accountNamed(m.account) },
           })
         }
@@ -363,10 +369,10 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       // to it may be the real figure or may be a guess nobody has replaced.
       for (const l of asks ? costBy.get(id) ?? [] : []) {
         const amount = Number(l.amount)
-        if (amount === 0 || !planned.some((p) => p.label === l.description && p.amount === amount)) continue
+        if (amount === 0 || !coa.some((p) => p.label === l.description && p.amount === amount)) continue
         found.push({
-          key: `planned:${l.id}:${amount}`, blocks: false,
-          text: `${l.description}, ${fmtMoney(amount)}, is still the planned figure. Dismiss if it is what we paid.`,
+          key: `planned:${l.id}:${amount}`, label: String(l.description), side: 'cost', blocks: false,
+          text: 'Still the planned figure. Dismiss if it is what we paid.',
           fix: { kind: 'costLine', id: l.id as string, amount },
         })
       }
@@ -374,7 +380,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       const twice = repeatedExpenses(expenseLines.filter((l) => l.submitted))
       if (twice.total > 0) {
         found.push({
-          key: `twice:${twice.total}`, blocks: false,
+          key: `twice:${twice.total}`, label: 'Expenses', side: 'cost', blocks: false,
           text: `${fmtMoney(twice.total)} may be claimed twice, on two of ${twice.people.join(' and ')}’s expense reports.`,
           fix: { kind: 'link', href: '/admin/expenses', label: 'Open expenses' },
         })
@@ -382,22 +388,32 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
       if (rolled.pending.amount > 0) {
         const who = [...new Set(rolled.pending.lines.map((l) => l.personName).filter(Boolean))].join(', ')
         found.push({
-          key: `draft:${rolled.pending.amount}`, blocks: false,
+          key: `draft:${rolled.pending.amount}`, label: 'Draft expenses', side: 'cost', blocks: false,
           text: `${fmtMoney(rolled.pending.amount)} is in a draft expense report${who ? ` (${who})` : ''} and not counted.`,
           fix: { kind: 'link', href: '/admin/expenses', label: 'Open expenses' },
         })
       }
+
+      // Whatever was waved off is out of the sum.
+      const standing = (side: PnlFlag['side']) =>
+        round2(found.filter((f) => f.side === side && f.amount && !waved.has(f.key)).reduce((t, f) => t + f.amount!, 0))
+      const revenue = round2(actualRevenue + standing('revenue'))
+      const costs = round2(rolled.costsTotal + gearLines.reduce((t, l) => t + l.amount, 0) + standing('cost'))
+      const groups = [...booked]
+      if (gearLines.length > 0) groups.push({ label: 'Client gear', total: round2(gearLines.reduce((t, l) => t + l.amount, 0)), lines: gearLines })
+      if (planned.total > 0 && !waved.has(planned.key)) groups.push({ label: 'Planned costs', total: planned.total, lines: plannedLines, flag: planned.key })
 
       return {
         id, ref: c.ref_number as number,
         name: courseShortName(c.course_type as string, str(c.custom_title)),
         client: str(c.client_name)?.trim() || null,
         sector, kind, ...when,
-        revenue, revenueFrom: kind === 'internal' && revenue === 0 ? 'Internal' : plan ? `Planned, quote ${quote?.quote_seq}` : actualFrom,
+        invoice: asks ? invoiceState(asked, entered > 0) : null,
+        revenue, revenueFrom: kind === 'internal' && revenue === 0 ? 'Internal' : quoted ? `Quote ${quote?.quote_seq}, not invoiced` : actualFrom,
         costs,
         net: round2(revenue - costs),
-        groups: plan ? [{ label: 'Planned costs', total: plan.costs, lines: plan.lines }] : booked,
-        ...settleFlags(found, dismissedBy.get(id) ?? new Set(), ran, Boolean(plan)),
+        groups: groups.map((g) => ({ ...g, lines: g.lines.map((l) => ({ ...l, flag: found.find((f) => f.key === l.flag)?.key })) })),
+        ...settleFlags(found, waved, ran, planned.total > 0 && !waved.has(planned.key)),
       }
     })
     .sort((a, b) => (a.startsAt ?? 'z').localeCompare(b.startsAt ?? 'z') || a.ref - b.ref)

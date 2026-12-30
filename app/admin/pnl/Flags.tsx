@@ -3,25 +3,22 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import type { PnlCourse, PnlFlag } from '@/lib/pnl'
+import { fmtMoney } from '@/lib/expenses'
 import { btn } from '@/lib/ui'
 import { addCost, correctCost, dismissFlag, enterInvoiced, restoreFlag } from './actions'
 
-export default function Flags({ course }: { course: PnlCourse }) {
-  if (course.flags.length === 0 && course.dismissed.length === 0) return null
+/** What has been left out or waved off, each a click from coming back. */
+export function Dismissed({ course }: { course: PnlCourse }) {
+  if (course.dismissed.length === 0) return null
   return (
-    <div className="space-y-2">
-      {course.flags.map((f) => <Flag key={f.key} courseId={course.id} flag={f} />)}
-      {course.dismissed.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-xs text-zinc-500 hover:text-zinc-300">
-            {course.dismissed.length} dismissed
-          </summary>
-          <div className="mt-2 space-y-2">
-            {course.dismissed.map((f) => <Dismissed key={f.key} courseId={course.id} flag={f} />)}
-          </div>
-        </details>
-      )}
-    </div>
+    <details>
+      <summary className="cursor-pointer text-xs text-zinc-500 hover:text-zinc-300">
+        {course.dismissed.length} omitted or dismissed
+      </summary>
+      <div className="mt-2 space-y-2">
+        {course.dismissed.map((f) => <DismissedRow key={f.key} courseId={course.id} flag={f} />)}
+      </div>
+    </details>
   )
 }
 
@@ -43,7 +40,9 @@ function useSave() {
   return { busy, error, save }
 }
 
-function Flag({ courseId, flag }: { courseId: string; flag: PnlFlag }) {
+/** A line we are not sure of: what it counts at for now, why it is in doubt,
+    and the way to put it right, in the place the number would sit. */
+export function FlagLine({ courseId, flag, amount: standing }: { courseId: string; flag: PnlFlag; amount?: number }) {
   const { fix } = flag
   const { busy, error, save } = useSave()
   const [amount, setAmount] = useState(
@@ -54,12 +53,20 @@ function Flag({ courseId, flag }: { courseId: string; flag: PnlFlag }) {
     if (fix.kind === 'cost') save(() => addCost(courseId, fix.description, fix.accountId, amount))
     if (fix.kind === 'costLine') save(() => correctCost(courseId, fix.id, amount))
   }
+  const shown = standing ?? flag.amount
   const what = fix.kind === 'invoiced' ? 'Amount invoiced' : fix.kind === 'cost' ? `${fix.description}, what we paid` : 'What we paid'
 
   return (
     <div className="border border-amber-900/60 bg-amber-950/20 rounded px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="text-xs text-amber-300/90 flex-1 min-w-[14rem]">{flag.text}</p>
+        <div className="flex-1 min-w-[14rem]">
+          {fix.kind === 'link' ? (
+            <Link href={fix.href} prefetch={false} className="text-sm text-zinc-100 underline underline-offset-2 decoration-zinc-600 hover:decoration-white">{flag.label}</Link>
+          ) : (
+            <p className="text-sm text-zinc-100">{flag.label}</p>
+          )}
+          <p className="text-xs text-amber-300/90 mt-0.5">{flag.text}</p>
+        </div>
         <div className="flex items-center gap-2">
           {fix.kind === 'link' ? (
             <Link href={fix.href} prefetch={false} className={btn.secondary}>{fix.label}</Link>
@@ -78,22 +85,23 @@ function Flag({ courseId, flag }: { courseId: string; flag: PnlFlag }) {
             </form>
           )}
           <button type="button" disabled={busy} onClick={() => save(() => dismissFlag(courseId, flag.key))} className={btn.quiet}>
-            Dismiss
+            {flag.amount ? 'Omit' : 'Dismiss'}
           </button>
         </div>
+        {shown !== undefined && <span className="text-sm tabular-nums text-amber-200 ml-auto">{fmtMoney(shown)}</span>}
       </div>
       {error && <p role="alert" className="text-xs text-pr-red-light mt-1.5">{error}</p>}
     </div>
   )
 }
 
-function Dismissed({ courseId, flag }: { courseId: string; flag: PnlFlag }) {
+function DismissedRow({ courseId, flag }: { courseId: string; flag: PnlFlag }) {
   const { busy, error, save } = useSave()
   return (
     <div className="flex items-baseline gap-3 text-xs text-zinc-500">
-      <span className="flex-1">{error ?? flag.text}</span>
+      <span className="flex-1">{error ?? `${flag.label}${flag.amount ? `, ${fmtMoney(flag.amount)}` : ''}: ${flag.text}`}</span>
       <button type="button" disabled={busy} onClick={() => save(() => restoreFlag(courseId, flag.key))} className={btn.quiet}>
-        Bring back
+        {flag.amount ? 'Put back' : 'Bring back'}
       </button>
     </div>
   )

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { canSeePnl } from '@/lib/pnl-access'
 import {
-  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, plannedStandIn, pnlKind,
+  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, gearCost, invoiceState, pnlKind,
   repeatedExpenses, settleFlags, totalsOf, type PnlCourse,
 } from '@/lib/pnl'
 import { COURSE_STATUSES } from '@/lib/course-status'
@@ -72,7 +72,7 @@ describe('the numbers', () => {
     expect(gear('Gear Total')).toBe(0)
   })
   it('counts a course once its blocking flags are answered', () => {
-    const flag = (key: string, blocks: boolean) => ({ key, blocks, text: key, fix: { kind: 'invoiced' as const, suggest: null } })
+    const flag = (key: string, blocks: boolean) => ({ key, blocks, label: key, side: 'cost' as const, text: key, fix: { kind: 'invoiced' as const, suggest: null } })
     const found = [flag('invoice', true), flag('lodging', false)]
     expect(settleFlags(found, new Set(), true).basis).toBe('unfinished')
     const settled = settleFlags(found, new Set(['invoice']), true)
@@ -80,19 +80,28 @@ describe('the numbers', () => {
     expect(settled.flags.map((f) => f.key)).toEqual(['lodging'])
     expect(settled.dismissed.map((f) => f.key)).toEqual(['invoice'])
     expect(settleFlags([], new Set(), false).basis).toBe('upcoming')
+    expect(settleFlags([], new Set(), false, true).basis).toBe('planned')
   })
   it('takes expenses on no course off the net only when given them', () => {
     const course = [{ revenue: 1000, costs: 400 }]
     expect(totalsOf(course)).toMatchObject({ count: 1, costs: 400, net: 600 })
     expect(totalsOf(course, 100.5)).toMatchObject({ count: 1, revenue: 1000, costs: 500.5, net: 499.5 })
   })
-  it('uses the plan only when nothing real is entered', () => {
-    const empty = { invoiced: null, billed: 0, entries: 0, quoteTotal: 1000, planned: [{ label: 'Crew', amount: 600 }, { label: 'Lodging', amount: 0 }] }
-    expect(plannedStandIn(empty)).toEqual({ revenue: 1000, costs: 600, lines: [{ label: 'Crew', note: null, amount: 600 }] })
-    for (const started of [{ invoiced: 1000 }, { invoiced: 0 }, { billed: 500 }, { entries: 1 }]) expect(plannedStandIn({ ...empty, ...started })).toBeNull()
-    expect(plannedStandIn({ ...empty, quoteTotal: 0 })).toBeNull()
-    expect(plannedStandIn({ ...empty, planned: [] })).toBeNull()
-    expect(settleFlags([], new Set(), false, true).basis).toBe('planned')
+  it('reads how far the invoices have got', () => {
+    const r = (status: string, amount = 100, quote_number: string | null = 'PR-0001-Q1') => ({ status, amount, quote_number })
+    expect(invoiceState([], false)).toBe('none')
+    expect(invoiceState([], true)).toBe('untracked')
+    expect(invoiceState([r('cancelled')], false)).toBe('none')
+    expect(invoiceState([r('sent')], true)).toBe('sent')
+    expect(invoiceState([r('invoiced')], true)).toBe('invoiced')
+    expect(invoiceState([r('paid'), r('invoiced')], true)).toBe('paid')
+    expect(invoiceState([r('paid'), r('invoiced', 50)], true)).toBe('invoiced')
+    expect(invoiceState([r('paid'), r('sent', 50)], true)).toBe('invoiced')
+  })
+  it('counts gear at the client price only where our cost is unknown', () => {
+    expect(gearCost({ clientTotal: 1000, costedRevenue: 0, cost: 0 })).toEqual({ known: 0, unknown: 1000 })
+    expect(gearCost({ clientTotal: 1000, costedRevenue: 400, cost: 250 })).toEqual({ known: 250, unknown: 600 })
+    expect(gearCost({ clientTotal: 1000, costedRevenue: 1000, cost: 700 })).toEqual({ known: 700, unknown: 0 })
   })
   it('has no margin on no revenue', () => {
     expect(totalsOf([{ revenue: 0, costs: 10 }]).margin).toBeNull()
@@ -109,7 +118,7 @@ describe('filters', () => {
   })
   it('survives a trip through the address', () => {
     const read = (f: typeof DEFAULT_FILTERS) => filtersFromQuery(Object.fromEntries(new URLSearchParams(filtersToQuery(f))), COURSE_STATUSES)
-    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', q: 'sts', noCourse: true }
+    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', invoice: 'paid' as const, q: 'sts', noCourse: true }
     expect(read(f)).toEqual(f)
     expect(read(DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS)
     expect(read({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })).toEqual({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })

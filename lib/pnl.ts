@@ -1,14 +1,14 @@
 // The profit and loss across courses: what each one contributes, and what
 // looks wrong with it.
 //
-// Actual numbers only, and never the two mixed on one course: a planned cost
-// beside the real one is the same money twice. The one exception is a course
-// whose actuals are completely empty, which stands on its quote and COA, says
-// so, and drops them the moment anything real is entered. A course missing a
-// number its net depends on stays out of the sums until the number is entered
-// or somebody says it is not coming.
+// Actual numbers, and a flag on every line that is not one.
 //
-// Pure, so the page can refilter in the browser without asking the server.
+// Two things can stand in for a number nobody has entered: the quote, for what
+// we will be paid, and the COA, for costs when none at all are entered. Each
+// covers its whole side or none of it, because a planned cost beside the real
+// one is the same money twice. A gear order whose cost to us is unknown counts
+// at what the client pays, so it can never read as free. All three are lines
+// of their own, to be put right or left out.
 
 import { round2 } from '@/lib/expenses'
 import { matchesCourseSearch } from '@/lib/course-search'
@@ -16,8 +16,20 @@ import { matchesCourseSearch } from '@/lib/course-search'
 export type PnlKind = 'military' | 'civilian' | 'internal'
 export type PnlBasis = 'actual' | 'upcoming' | 'planned' | 'unfinished'
 
-export type PnlLine = { label: string; note: string | null; amount: number }
-export type PnlGroup = { label: string; total: number; lines: PnlLine[] }
+/** `flag` names an open question about this very line. */
+export type PnlLine = { label: string; note: string | null; amount: number; flag?: string; href?: string }
+export type PnlGroup = { label: string; total: number; lines: PnlLine[]; flag?: string }
+
+/** Where the money has got to, by the billing page Harken works from.
+    `untracked` is an amount typed in the actuals that the page never saw. */
+export type PnlInvoice = 'none' | 'sent' | 'invoiced' | 'paid' | 'untracked'
+export const INVOICE_STATES: { id: PnlInvoice; label: string }[] = [
+  { id: 'none', label: 'Not invoiced' },
+  { id: 'sent', label: 'With Harken' },
+  { id: 'invoiced', label: 'Invoiced, unpaid' },
+  { id: 'paid', label: 'Paid' },
+  { id: 'untracked', label: 'Not on billing page' },
+]
 
 /** What putting a flag right takes. */
 export type PnlFix =
@@ -34,6 +46,11 @@ export type PnlFlag = {
   /** Names the fact as well as the question, so a dismissal lapses when the
       fact changes. */
   key: string
+  /** The line it is about. */
+  label: string
+  side: 'revenue' | 'cost'
+  /** What it adds to its side for now. Waving the flag off takes it out. */
+  amount?: number
   text: string
   fix: PnlFix
   /** The net means nothing until this is answered. */
@@ -51,6 +68,8 @@ export type PnlCourse = {
   startsAt: string | null
   endsAt: string | null
   basis: PnlBasis
+  /** Null for work nobody is billed for. */
+  invoice: PnlInvoice | null
   revenue: number
   /** Where the revenue figure came from, in words. */
   revenueFrom: string
@@ -152,22 +171,28 @@ export function missingCosts(input: {
   })
 }
 
-/** The planned numbers, for a course with nothing real entered at all. Any
-    invoice, pay, cost or expense, a draft one included, means the actuals have
-    been started and the plan is no longer wanted. Half a plan is not used
-    either: a quote with no COA would read as pure profit. */
-export function plannedStandIn(input: {
-  invoiced: number | null
-  billed: number
-  entries: number
-  quoteTotal: number
-  planned: { label: string; amount: number }[]
-}): { revenue: number; costs: number; lines: PnlLine[] } | null {
-  if (input.invoiced !== null || input.billed !== 0 || input.entries > 0) return null
-  const lines = input.planned.filter((p) => p.amount !== 0).map((p) => ({ label: p.label, note: null, amount: p.amount }))
-  const costs = round2(lines.reduce((s, l) => s + l.amount, 0))
-  if (costs <= 0 || input.quoteTotal <= 0) return null
-  return { revenue: input.quoteTotal, costs, lines }
+/** Where a course's invoices have got to. A resend of the same invoice is the
+    same invoice, so whichever copy got furthest speaks for both; past that,
+    one unpaid invoice leaves the course unpaid. */
+export function invoiceState(
+  requests: { status: string; amount: number; quote_number: string | null }[], typed: boolean
+): PnlInvoice {
+  const RANK = ['pending', 'sent', 'invoiced', 'paid']
+  const best = new Map<string, number>()
+  for (const r of requests.filter((x) => x.status !== 'cancelled')) {
+    const key = `${r.quote_number ?? ''}|${r.amount}`
+    best.set(key, Math.max(best.get(key) ?? 0, RANK.indexOf(r.status)))
+  }
+  if (best.size === 0) return typed ? 'untracked' : 'none'
+  const ranks = [...best.values()]
+  if (ranks.every((r) => r === 3)) return 'paid'
+  return ranks.some((r) => r >= 2) ? 'invoiced' : 'sent'
+}
+
+/** What a gear order costs us, split into the part the gear page knows and the
+    part it does not, which counts at the client's price until it does. */
+export function gearCost(order: { clientTotal: number; costedRevenue: number; cost: number }): { known: number; unknown: number } {
+  return { known: order.cost, unknown: Math.max(0, round2(order.clientTotal - order.costedRevenue)) }
 }
 
 /** Splits what was found into what is still open and what was waved off, and
@@ -199,6 +224,7 @@ export type PnlFilters = {
   statuses: string[]
   kinds: PnlKind[]
   sector: string
+  invoice: PnlInvoice | ''
   q: string
   /** Whether expenses on no course count in the totals. */
   noCourse: boolean
@@ -210,6 +236,7 @@ export const DEFAULT_FILTERS: PnlFilters = {
   statuses: ['confirmed', 'completed'],
   kinds: ['military', 'civilian'],
   sector: '',
+  invoice: '',
   q: '',
   noCourse: false,
 }
@@ -219,6 +246,7 @@ export const DEFAULT_FILTERS: PnlFilters = {
 export function matchesPnl(c: PnlCourse, f: PnlFilters): boolean {
   if (!f.statuses.includes(c.status) || !f.kinds.includes(c.kind)) return false
   if (f.sector && c.sector !== f.sector) return false
+  if (f.invoice && c.invoice !== f.invoice) return false
   if ((f.from || f.to) && !c.startsAt) return false
   if (f.from && c.startsAt! < f.from) return false
   if (f.to && c.startsAt! > f.to) return false
@@ -234,6 +262,7 @@ export function filtersToQuery(f: PnlFilters): string {
   if (f.statuses.join() !== DEFAULT_FILTERS.statuses.join()) p.set('status', f.statuses.join() || 'none')
   if (f.kinds.join() !== DEFAULT_FILTERS.kinds.join()) p.set('kind', f.kinds.join() || 'none')
   if (f.sector) p.set('sector', f.sector)
+  if (f.invoice) p.set('invoice', f.invoice)
   if (f.q) p.set('q', f.q)
   if (f.noCourse) p.set('nocourse', '1')
   return p.toString()
@@ -249,6 +278,7 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     statuses: one('status') ? statuses.filter((s) => one('status').split(',').includes(s)) : DEFAULT_FILTERS.statuses,
     kinds: one('kind') ? kinds.filter((k) => one('kind').split(',').includes(k)) : DEFAULT_FILTERS.kinds,
     sector: one('sector'),
+    invoice: INVOICE_STATES.find((s) => s.id === one('invoice'))?.id ?? '',
     q: one('q'),
     noCourse: one('nocourse') === '1',
   }

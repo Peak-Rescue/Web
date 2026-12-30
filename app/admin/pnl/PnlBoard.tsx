@@ -6,11 +6,11 @@ import InfoHint from '@/components/InfoHint'
 import { COURSE_STATUSES, COURSE_STATUS_STYLES } from '@/lib/course-status'
 import { fmtMoney } from '@/lib/expenses'
 import {
-  DEFAULT_FILTERS, filtersToQuery, matchesPnl, totalsOf,
-  type PnlBasis, type PnlCourse, type PnlFilters, type PnlGroup, type PnlKind, type PnlTotals,
+  DEFAULT_FILTERS, INVOICE_STATES, filtersToQuery, matchesPnl, totalsOf,
+  type PnlBasis, type PnlCourse, type PnlFilters, type PnlGroup, type PnlInvoice, type PnlKind, type PnlTotals,
 } from '@/lib/pnl'
 import type { LooseExpense } from '@/lib/pnl-data'
-import Flags from './Flags'
+import { Dismissed, FlagLine } from './Flags'
 import { panel, panelHead, panelTitle } from '@/lib/ui'
 
 const KINDS: { id: PnlKind; label: string }[] = [
@@ -20,10 +20,10 @@ const KINDS: { id: PnlKind; label: string }[] = [
 ]
 
 const SECTIONS: { basis: PnlBasis; title: string; hint: string }[] = [
-  { basis: 'actual', title: 'Done', hint: 'Invoiced, less what the actuals hold.' },
-  { basis: 'upcoming', title: 'Upcoming, so far', hint: 'Invoiced, less what is booked so far. Costs still to come are not in here, so the net will fall.' },
-  { basis: 'planned', title: 'Planned, actuals not started', hint: 'Nothing real is entered yet, so these are the quote and the COA. The first actual number entered replaces all of it.' },
-  { basis: 'unfinished', title: 'Missing key numbers', hint: 'No invoice, no pay or no costs yet. These stay out of the totals until that is entered or dismissed.' },
+  { basis: 'actual', title: 'Done', hint: 'What we are paid, less what the actuals hold. Flagged lines are not confirmed.' },
+  { basis: 'upcoming', title: 'Upcoming, so far', hint: 'What we are paid, less what is booked so far. Flagged lines are not confirmed. Costs still to come are not in here, so the net will fall.' },
+  { basis: 'planned', title: 'Planned costs, actuals not started', hint: 'No real cost is entered yet, so the COA stands in. The first real cost replaces all of it.' },
+  { basis: 'unfinished', title: 'Missing key numbers', hint: 'Nothing to go by for the revenue or for the costs, not even a quote or a plan. These stay out of the totals until that is entered or dismissed.' },
 ]
 
 const whole = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
@@ -127,6 +127,10 @@ export default function PnlBoard({
             <option value="">All sectors</option>
             {sectors.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
+          <select aria-label="Invoice status" value={filters.invoice} onChange={(e) => change({ invoice: e.target.value as PnlInvoice | '' })} className={field}>
+            <option value="">Any invoice status</option>
+            {INVOICE_STATES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
           <input
             type="search" aria-label="Search" placeholder="Search client or course" value={filters.q}
             onChange={(e) => change({ q: e.target.value })} className={`${field} w-60 max-w-full`}
@@ -145,8 +149,16 @@ export default function PnlBoard({
         <Tile label="Net" value={whole(total.net)} colour={netColour(total.net)} />
         <Tile label="Margin" value={pct(total.margin)} />
       </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs mb-3">
+        {INVOICE_STATES.map((s) => {
+          const sum = totalsOf(counted.filter((c) => c.invoice === s.id)).revenue
+          return sum === 0 ? null : (
+            <span key={s.id} className={INVOICE_COLOUR[s.id]}>{s.label} <span className="tabular-nums font-medium">{whole(sum)}</span></span>
+          )
+        })}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 mb-8 min-h-5">
-        <span>{total.count} {total.count === 1 ? 'course' : 'courses'} counted{planned > 0 && `, ${planned} on planned numbers`}</span>
+        <span>{total.count} {total.count === 1 ? 'course' : 'courses'} counted{planned > 0 && `, ${planned} on planned costs`}</span>
         <span className="flex flex-wrap items-center gap-x-5 gap-y-2">
         {(flagged.length > 0 || flaggedOnly) && (
           <label className="flex items-center gap-2 cursor-pointer hover:text-zinc-300">
@@ -182,6 +194,14 @@ export default function PnlBoard({
       {looseShown.length > 0 && <Loose lines={looseShown} counted={filters.noCourse} />}
     </>
   )
+}
+
+const INVOICE_COLOUR: Record<PnlInvoice, string> = {
+  none: 'text-zinc-400', sent: 'text-sky-300', invoiced: 'text-amber-300', paid: 'text-teal-300', untracked: 'text-zinc-500',
+}
+
+function InvoiceChip({ state }: { state: PnlInvoice }) {
+  return <span className={`shrink-0 text-[11px] ${INVOICE_COLOUR[state]}`}>{INVOICE_STATES.find((s) => s.id === state)?.label}</span>
 }
 
 function Tile({ label, value, colour = 'text-white' }: { label: string; value: string; colour?: string }) {
@@ -226,6 +246,10 @@ function Section({ title, hint, rows, totals }: { title: string; hint: string; r
 }
 
 function CourseRow({ c }: { c: PnlCourse }) {
+  const quoted = c.flags.some((f) => f.side === 'revenue' && f.amount)
+  // Questions about a line sit on it. The rest are about lines that are not there.
+  const homed = new Set(c.groups.flatMap((g) => [g.flag, ...g.lines.filter((l) => l.amount !== 0).map((l) => l.flag)]))
+  const loose = c.flags.filter((f) => f.side === 'cost' && !homed.has(f.key))
   const margin = c.revenue > 0 ? c.net / c.revenue : null
   return (
     <details className="group border-b border-zinc-800">
@@ -233,8 +257,9 @@ function CourseRow({ c }: { c: PnlCourse }) {
         <span className="text-zinc-600 text-xs transition-transform group-open:rotate-90">▶</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-medium truncate">{c.client ?? c.name}</span>
+            <Link href={`/portal/${c.id}`} prefetch={false} className="text-sm font-medium truncate hover:underline underline-offset-2">{c.client ?? c.name}</Link>
             <span className={`hidden sm:inline shrink-0 text-[10px] font-bold px-1.5 py-px rounded border uppercase tracking-wide ${COURSE_STATUS_STYLES[c.status] ?? ''}`}>{c.status}</span>
+            {c.invoice && <span className="hidden sm:inline shrink-0"><InvoiceChip state={c.invoice} /></span>}
             {c.flags.length > 0 && (
               <span className="shrink-0 rounded-full bg-amber-400/15 text-amber-300 text-[10px] font-semibold px-1.5 py-px tabular-nums">
                 {c.flags.length} {c.flags.length === 1 ? 'flag' : 'flags'}
@@ -244,6 +269,7 @@ function CourseRow({ c }: { c: PnlCourse }) {
           <span className="block text-xs text-zinc-500 sm:truncate">
             PR-{c.ref} · {c.client ? `${c.name} · ` : ''}{dates(c)}
             <span className="sm:hidden capitalize"> · {c.status}</span>
+            {c.invoice && <span className="sm:hidden"> · <InvoiceChip state={c.invoice} /></span>}
           </span>
         </span>
         <span className={`${money} hidden sm:block`}>{whole(c.revenue)}</span>
@@ -252,9 +278,17 @@ function CourseRow({ c }: { c: PnlCourse }) {
         <span className={`${money} hidden sm:block text-zinc-400`}>{pct(margin)}</span>
       </summary>
       <div className="px-4 sm:pl-11 pb-5 pt-1 space-y-4">
-        <Flags course={c} />
-        <Line label="Revenue" note={c.revenueFrom} amount={c.revenue} strong />
-        {c.groups.map((g) => <Group key={g.label} g={g} />)}
+        <div className="space-y-2">
+          {!quoted && <Line label="Revenue" note={c.revenueFrom} amount={c.revenue} strong />}
+          {c.flags.filter((f) => f.side === 'revenue').map((f) => <FlagLine key={f.key} courseId={c.id} flag={f} />)}
+        </div>
+        {c.groups.map((g) => <Group key={g.label} g={g} c={c} />)}
+        {loose.length > 0 && (
+          <div className="space-y-2">
+            {loose.map((f) => <FlagLine key={f.key} courseId={c.id} flag={f} />)}
+          </div>
+        )}
+        <Dismissed course={c} />
         <Line label="Costs" amount={c.costs} strong />
         <Line label="Net" amount={c.net} strong colour={netColour(c.net)} />
         <Link href={`/portal/${c.id}?open=pricing`} prefetch={false} className="inline-block text-xs text-zinc-400 underline underline-offset-2 hover:text-white">
@@ -265,24 +299,29 @@ function CourseRow({ c }: { c: PnlCourse }) {
   )
 }
 
-function Group({ g }: { g: PnlGroup }) {
+function Group({ g, c }: { g: PnlGroup; c: PnlCourse }) {
+  const open = (key?: string) => (key ? c.flags.find((f) => f.key === key) : undefined)
+  const own = open(g.flag)
   return (
     <div>
-      <Line label={g.label} amount={g.total} />
-      {g.lines.filter((l) => l.amount !== 0).map((l, i) => (
-        <Line key={i} label={l.label} note={l.note} amount={l.amount} muted />
-      ))}
+      {own ? <FlagLine courseId={c.id} flag={own} amount={g.total} /> : <Line label={g.label} amount={g.total} />}
+      {g.lines.filter((l) => l.amount !== 0).map((l, i) => {
+        const flag = open(l.flag)
+        return flag
+          ? <div key={i} className="pl-3 py-1"><FlagLine courseId={c.id} flag={flag} amount={l.amount} /></div>
+          : <Line key={i} label={l.label} note={l.note} amount={l.amount} href={l.href} muted />
+      })}
     </div>
   )
 }
 
-function Line({ label, note, amount, strong, muted, colour }: {
-  label: string; note?: string | null; amount: number; strong?: boolean; muted?: boolean; colour?: string
+function Line({ label, note, amount, strong, muted, colour, href }: {
+  label: string; note?: string | null; amount: number; strong?: boolean; muted?: boolean; colour?: string; href?: string
 }) {
   return (
     <div className={`flex items-baseline justify-between gap-4 py-0.5 text-sm ${muted ? 'pl-3 text-zinc-500' : strong ? 'font-medium text-zinc-100' : 'text-zinc-300'}`}>
       <span className="min-w-0">
-        {label}
+        {href ? <Link href={href} prefetch={false} className="underline underline-offset-2 hover:text-white">{label}</Link> : label}
         {note && <span className="ml-2 text-xs font-normal text-zinc-500">{note}</span>}
       </span>
       <span className={`shrink-0 tabular-nums ${colour ?? ''}`}>{fmtMoney(amount)}</span>

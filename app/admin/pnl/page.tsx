@@ -39,7 +39,7 @@ export default async function PnlPage({
           Profit &amp; Loss
           <InfoHint
             below
-            text="Actual numbers only: what was invoiced, less the pay, expenses and costs in each course's actuals. Quotes and COAs stand in only where a course's actuals are completely empty, and those are flagged. Salaries and overhead are not included."
+            text="What each course was invoiced, less the pay, expenses and costs in its actuals. Until it is invoiced the quote stands in, and until any cost is entered the COA does. Both are flagged, and any flagged line can be fixed or left out. Invoice status comes from the billing page. Salaries and overhead are not included."
           />
         </h1>
         <PnlBoard courses={courses} loose={loose} today={today} initial={filtersFromQuery(query, COURSE_STATUSES)} />
