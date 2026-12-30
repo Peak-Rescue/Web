@@ -13,8 +13,8 @@ import PnlBoard from './PnlBoard'
 
 export const metadata: Metadata = { title: 'Profit & Loss' }
 
-// Every course's money on one page. Nothing is entered here: each number is
-// read from the course it belongs to, and a wrong one is fixed there.
+// Every course's money on one page. Each number is read from the course it
+// belongs to, and a fix made here is written back to that course's actuals.
 export default async function PnlPage({
   searchParams,
 }: {
@@ -39,7 +39,7 @@ export default async function PnlPage({
           Profit &amp; Loss
           <InfoHint
             below
-            text="Courses that have run use their actuals. Courses still ahead use the quote and the COA, or what is already booked if that is more. Salaries and overhead are not included."
+            text="Actual numbers only: what was invoiced, less the pay, expenses and costs in each course's actuals. Quotes and COAs stand in only where a course's actuals are completely empty, and those are flagged. Salaries and overhead are not included."
           />
         </h1>
         <PnlBoard courses={courses} loose={loose} today={today} initial={filtersFromQuery(query, COURSE_STATUSES)} />

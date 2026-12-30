@@ -5,6 +5,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CalendarCourse } from './CourseCalendar'
 import { CATEGORY_STYLE, isOurs, sectorOf } from '@/lib/calendar-colors'
+import { courseRef } from '@/lib/course-search'
 import InterestCard from './InterestCard'
 
 // Calendar event bar with a styled hover tooltip replacing the native title
@@ -70,6 +71,9 @@ export default function CalendarChip({
         style={{ left: tip.x, top: tip.y }}
       >
         <div className="bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl px-3 py-2 text-xs w-max max-w-64 text-left">
+          {course.refNumber !== undefined && (
+            <p className="font-mono text-zinc-400">{courseRef(course.refNumber)}</p>
+          )}
           <p className="font-semibold text-white leading-snug">{course.name ?? course.label}</p>
           <p className="text-zinc-400 mt-0.5">
             {fmtRange(course.starts_at, course.ends_at)}

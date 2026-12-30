@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { canSeePnl } from '@/lib/pnl-access'
 import {
-  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, forecastCosts, hasRun, matchesPnl, pnlKind,
-  repeatedExpenses, totalsOf, type PnlCourse,
+  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, plannedStandIn, pnlKind,
+  repeatedExpenses, settleFlags, totalsOf, type PnlCourse,
 } from '@/lib/pnl'
 import { COURSE_STATUSES } from '@/lib/course-status'
 
@@ -20,6 +20,15 @@ describe('who may open it', () => {
     const page = readFileSync('app/admin/pnl/page.tsx', 'utf8')
     expect(page.indexOf('if (!canSeePnl(')).toBeGreaterThan(0)
     expect(page.indexOf('if (!canSeePnl(')).toBeLessThan(page.indexOf('loadPnl(admin'))
+  })
+})
+
+describe('fixing a flag', () => {
+  it('asks who is writing in every action', () => {
+    const src = readFileSync('app/admin/pnl/actions.ts', 'utf8')
+    const bodies = src.split('export async function ').slice(1)
+    expect(bodies.length).toBe(5)
+    for (const b of bodies) expect(b.split('\n')[1], b.split('(')[0]).toContain('await reader()')
   })
 })
 
@@ -49,9 +58,41 @@ describe('the numbers', () => {
     expect(repeatedExpenses([l('r1', 50), l('r1', 50)]).total).toBe(0)
     expect(repeatedExpenses([l('r1', 50), l('r2', 50), l('r2', 7)])).toEqual({ total: 50, people: ['A'] })
   })
-  it('forecasts the plan until a booking passes it', () => {
-    expect(forecastCosts({ plannedCrew: 100, plannedOther: 500, bookedCrew: 0, bookedOther: 200 }).total).toBe(600)
-    expect(forecastCosts({ plannedCrew: 100, plannedOther: 500, bookedCrew: 0, bookedOther: 700 }).total).toBe(800)
+  it('asks about a planned cost only when nothing like it is there', () => {
+    const planned = [{ label: 'Lodging', amount: 900 }, { label: 'Vehicle rental', amount: 700 }, { label: 'Flights', amount: 0 }]
+    const keys = (typed: { description: string; amount: number }[], expenseCategories: string[] = []) =>
+      missingCosts({ planned, typed, expenseCategories }).map((m) => m.key)
+    expect(keys([])).toEqual(['lodging', 'vehicle'])
+    expect(keys([{ description: 'House', amount: 800 }, { description: 'Ski rentals', amount: 5602 }])).toEqual(['vehicle'])
+    expect(keys([{ description: 'hotel', amount: 0 }], ['auto_rental'])).toEqual(['lodging'])
+  })
+  it('does not take shipping gear for buying it', () => {
+    const gear = (description: string) => missingCosts({ planned: [{ label: 'Gear for Team', amount: 1 }], typed: [{ description, amount: 5 }], expenseCategories: [] }).length
+    expect(gear('Gear shipping')).toBe(1)
+    expect(gear('Gear Total')).toBe(0)
+  })
+  it('counts a course once its blocking flags are answered', () => {
+    const flag = (key: string, blocks: boolean) => ({ key, blocks, text: key, fix: { kind: 'invoiced' as const, suggest: null } })
+    const found = [flag('invoice', true), flag('lodging', false)]
+    expect(settleFlags(found, new Set(), true).basis).toBe('unfinished')
+    const settled = settleFlags(found, new Set(['invoice']), true)
+    expect(settled.basis).toBe('actual')
+    expect(settled.flags.map((f) => f.key)).toEqual(['lodging'])
+    expect(settled.dismissed.map((f) => f.key)).toEqual(['invoice'])
+    expect(settleFlags([], new Set(), false).basis).toBe('upcoming')
+  })
+  it('takes expenses on no course off the net only when given them', () => {
+    const course = [{ revenue: 1000, costs: 400 }]
+    expect(totalsOf(course)).toMatchObject({ count: 1, costs: 400, net: 600 })
+    expect(totalsOf(course, 100.5)).toMatchObject({ count: 1, revenue: 1000, costs: 500.5, net: 499.5 })
+  })
+  it('uses the plan only when nothing real is entered', () => {
+    const empty = { invoiced: null, billed: 0, entries: 0, quoteTotal: 1000, planned: [{ label: 'Crew', amount: 600 }, { label: 'Lodging', amount: 0 }] }
+    expect(plannedStandIn(empty)).toEqual({ revenue: 1000, costs: 600, lines: [{ label: 'Crew', note: null, amount: 600 }] })
+    for (const started of [{ invoiced: 1000 }, { invoiced: 0 }, { billed: 500 }, { entries: 1 }]) expect(plannedStandIn({ ...empty, ...started })).toBeNull()
+    expect(plannedStandIn({ ...empty, quoteTotal: 0 })).toBeNull()
+    expect(plannedStandIn({ ...empty, planned: [] })).toBeNull()
+    expect(settleFlags([], new Set(), false, true).basis).toBe('planned')
   })
   it('has no margin on no revenue', () => {
     expect(totalsOf([{ revenue: 0, costs: 10 }]).margin).toBeNull()
@@ -68,7 +109,7 @@ describe('filters', () => {
   })
   it('survives a trip through the address', () => {
     const read = (f: typeof DEFAULT_FILTERS) => filtersFromQuery(Object.fromEntries(new URLSearchParams(filtersToQuery(f))), COURSE_STATUSES)
-    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', q: 'sts' }
+    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', q: 'sts', noCourse: true }
     expect(read(f)).toEqual(f)
     expect(read(DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS)
     expect(read({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })).toEqual({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })

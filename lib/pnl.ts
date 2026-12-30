@@ -1,21 +1,44 @@
-// The profit and loss across courses: which number each course contributes,
-// and what the pile adds up to.
+// The profit and loss across courses: what each one contributes, and what
+// looks wrong with it.
 //
-// A course that has run contributes its actuals. One that has not contributes
-// a forecast, because its actuals are empty or half-booked and would read as
-// free money or a dead loss. The two are never summed without also being shown
-// apart, and a course whose books are unfinished is left out of the sums
-// unless somebody asks for it.
+// Actual numbers only, and never the two mixed on one course: a planned cost
+// beside the real one is the same money twice. The one exception is a course
+// whose actuals are completely empty, which stands on its quote and COA, says
+// so, and drops them the moment anything real is entered. A course missing a
+// number its net depends on stays out of the sums until the number is entered
+// or somebody says it is not coming.
 //
 // Pure, so the page can refilter in the browser without asking the server.
 
 import { round2 } from '@/lib/expenses'
+import { matchesCourseSearch } from '@/lib/course-search'
 
 export type PnlKind = 'military' | 'civilian' | 'internal'
-export type PnlBasis = 'actual' | 'forecast' | 'unfinished'
+export type PnlBasis = 'actual' | 'upcoming' | 'planned' | 'unfinished'
 
 export type PnlLine = { label: string; note: string | null; amount: number }
 export type PnlGroup = { label: string; total: number; lines: PnlLine[] }
+
+/** What putting a flag right takes. */
+export type PnlFix =
+  /** What we invoiced. */
+  | { kind: 'invoiced'; suggest: number | null }
+  /** A cost the actuals have no line for. */
+  | { kind: 'cost'; description: string; accountId: string | null }
+  /** A cost line that is there and may be wrong. */
+  | { kind: 'costLine'; id: string; amount: number }
+  /** Something only another screen can do. */
+  | { kind: 'link'; href: string; label: string }
+
+export type PnlFlag = {
+  /** Names the fact as well as the question, so a dismissal lapses when the
+      fact changes. */
+  key: string
+  text: string
+  fix: PnlFix
+  /** The net means nothing until this is answered. */
+  blocks: boolean
+}
 
 export type PnlCourse = {
   id: string
@@ -35,9 +58,9 @@ export type PnlCourse = {
   net: number
   /** What the costs are made of, for the opened row. */
   groups: PnlGroup[]
-  /** On a forecast: what is already booked against it. */
-  booked: PnlGroup[]
-  flags: string[]
+  /** Open questions, then the ones already waved off. */
+  flags: PnlFlag[]
+  dismissed: PnlFlag[]
 }
 
 /** The client's sector decides. The course's own category only answers when
@@ -54,7 +77,7 @@ export function pnlKind(c: {
   return c.category === 'tactical' ? 'military' : 'civilian'
 }
 
-/** Over once its last day has passed. A course mid-run is still a forecast:
+/** Over once its last day has passed. A course mid-run is still upcoming:
     most of its costs have not landed. */
 export function hasRun(c: { status: string; startsAt: string | null; endsAt: string | null }, today: string): boolean {
   if (c.status === 'completed') return true
@@ -105,26 +128,67 @@ export function repeatedExpenses(
   return { total: round2(total), people: [...people] }
 }
 
-/** What an upcoming course will cost: the plan or what is already booked,
-    whichever is larger, for the crew and for everything else separately. So an
-    overrun shows the moment it is booked, and a plan half spent does not read
-    as a saving. */
-export function forecastCosts(input: {
-  plannedCrew: number
-  plannedOther: number
-  bookedCrew: number
-  bookedOther: number
-}): { crew: number; other: number; total: number } {
-  const crew = Math.max(input.plannedCrew, input.bookedCrew)
-  const other = Math.max(input.plannedOther, input.bookedOther)
-  return { crew: round2(crew), other: round2(other), total: round2(crew + other) }
+/** Costs a plan says to expect, by the words people type for them. `never` is
+    for a word that means something else on some lines: a ski rental is not a
+    car, and shipping gear is not buying it. */
+export const EXPECTED_COSTS: { key: string; label: string; words: RegExp; never?: RegExp; categories: string[]; account: string }[] = [
+  { key: 'lodging', label: 'Lodging', words: /lodg|hotel|motel|airbnb|\bhouse\b|cabin/i, categories: ['lodging'], account: 'Travel expenses' },
+  { key: 'flights', label: 'Flights', words: /flight|air ?fare|\bair\b/i, categories: ['air_fare'], account: 'Travel expenses' },
+  { key: 'vehicle', label: 'Vehicle', words: /vehicle|rental car|car rental|\bcar\b|\btruck\b|\bvan\b/i, categories: ['auto_rental', 'personal_auto'], account: 'Travel expenses' },
+  { key: 'gear', label: 'Gear purchase', words: /\bgear\b|slam packs/i, never: /ship|rental|travel/i, categories: [], account: 'Materials' },
+]
+
+/** Which of those were planned and have nothing in the actuals. */
+export function missingCosts(input: {
+  planned: { label: string; amount: number }[]
+  typed: { description: string | null; amount: number }[]
+  expenseCategories: string[]
+}) {
+  return EXPECTED_COSTS.filter((e) => {
+    const says = (text: string | null) => Boolean(text && e.words.test(text) && !e.never?.test(text))
+    if (!input.planned.some((p) => p.amount > 0 && says(p.label))) return false
+    return !input.typed.some((t) => t.amount !== 0 && says(t.description))
+      && !input.expenseCategories.some((c) => e.categories.includes(c))
+  })
+}
+
+/** The planned numbers, for a course with nothing real entered at all. Any
+    invoice, pay, cost or expense, a draft one included, means the actuals have
+    been started and the plan is no longer wanted. Half a plan is not used
+    either: a quote with no COA would read as pure profit. */
+export function plannedStandIn(input: {
+  invoiced: number | null
+  billed: number
+  entries: number
+  quoteTotal: number
+  planned: { label: string; amount: number }[]
+}): { revenue: number; costs: number; lines: PnlLine[] } | null {
+  if (input.invoiced !== null || input.billed !== 0 || input.entries > 0) return null
+  const lines = input.planned.filter((p) => p.amount !== 0).map((p) => ({ label: p.label, note: null, amount: p.amount }))
+  const costs = round2(lines.reduce((s, l) => s + l.amount, 0))
+  if (costs <= 0 || input.quoteTotal <= 0) return null
+  return { revenue: input.quoteTotal, costs, lines }
+}
+
+/** Splits what was found into what is still open and what was waved off, and
+    says which pile the course belongs in. */
+export function settleFlags(found: PnlFlag[], dismissedKeys: Set<string>, ran: boolean, planned = false): {
+  flags: PnlFlag[]; dismissed: PnlFlag[]; basis: PnlBasis
+} {
+  const flags = found.filter((f) => !dismissedKeys.has(f.key))
+  return {
+    flags,
+    dismissed: found.filter((f) => dismissedKeys.has(f.key)),
+    basis: flags.some((f) => f.blocks) ? 'unfinished' : planned ? 'planned' : ran ? 'actual' : 'upcoming',
+  }
 }
 
 export type PnlTotals = { count: number; revenue: number; costs: number; net: number; margin: number | null }
 
-export function totalsOf(courses: Pick<PnlCourse, 'revenue' | 'costs'>[]): PnlTotals {
+/** `noCourse` is expense money that belongs to no course, when it is asked for. */
+export function totalsOf(courses: Pick<PnlCourse, 'revenue' | 'costs'>[], noCourse = 0): PnlTotals {
   const revenue = round2(courses.reduce((s, c) => s + c.revenue, 0))
-  const costs = round2(courses.reduce((s, c) => s + c.costs, 0))
+  const costs = round2(courses.reduce((s, c) => s + c.costs, noCourse))
   const net = round2(revenue - costs)
   return { count: courses.length, revenue, costs, net, margin: revenue > 0 ? net / revenue : null }
 }
@@ -136,6 +200,8 @@ export type PnlFilters = {
   kinds: PnlKind[]
   sector: string
   q: string
+  /** Whether expenses on no course count in the totals. */
+  noCourse: boolean
 }
 
 export const DEFAULT_FILTERS: PnlFilters = {
@@ -145,6 +211,7 @@ export const DEFAULT_FILTERS: PnlFilters = {
   kinds: ['military', 'civilian'],
   sector: '',
   q: '',
+  noCourse: false,
 }
 
 /** A course belongs to the day it starts. One with no dates is on the list
@@ -155,9 +222,7 @@ export function matchesPnl(c: PnlCourse, f: PnlFilters): boolean {
   if ((f.from || f.to) && !c.startsAt) return false
   if (f.from && c.startsAt! < f.from) return false
   if (f.to && c.startsAt! > f.to) return false
-  const words = f.q.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const hay = `pr-${c.ref} ${c.name} ${c.client ?? ''}`.toLowerCase()
-  return words.every((w) => hay.includes(w))
+  return matchesCourseSearch(f.q, c.ref, [c.name, c.client])
 }
 
 /** Filters live in the address, so a view survives opening a course and coming
@@ -170,6 +235,7 @@ export function filtersToQuery(f: PnlFilters): string {
   if (f.kinds.join() !== DEFAULT_FILTERS.kinds.join()) p.set('kind', f.kinds.join() || 'none')
   if (f.sector) p.set('sector', f.sector)
   if (f.q) p.set('q', f.q)
+  if (f.noCourse) p.set('nocourse', '1')
   return p.toString()
 }
 
@@ -184,5 +250,6 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     kinds: one('kind') ? kinds.filter((k) => one('kind').split(',').includes(k)) : DEFAULT_FILTERS.kinds,
     sector: one('sector'),
     q: one('q'),
+    noCourse: one('nocourse') === '1',
   }
 }

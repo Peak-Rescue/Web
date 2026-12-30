@@ -133,6 +133,18 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
   // the calendar below and leaves the list, where twenty-two weekly sessions
   // and a handful of meetings buried the courses that do need work.
   const listed = instances.filter((i) => !i.all_staff && !i.internal)
+  // Left off the list, but still answering to its number: somebody typing one
+  // is asking for that course, not browsing.
+  const unlisted = instances
+    .filter((i) => i.all_staff || i.internal)
+    .map((i) => ({
+      id: i.id,
+      ref_number: i.ref_number,
+      name: courseShortName(i.course_type, i.custom_title),
+      client_name: i.client_name,
+      starts_at: i.starts_at,
+      ends_at: i.ends_at,
+    }))
   const upcoming = listed
     .filter(i => {
       const end = lastEndDate(i)
@@ -297,6 +309,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
                     href: `/portal/${i.id}`,
                     category: i.course_category ?? null,
                     internal: !!i.internal,
+                    refNumber: i.ref_number,
                     name: courseShortName(i.course_type, i.custom_title),
                     client: i.client_name,
                     location: i.location,
@@ -309,7 +322,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
         </details>
 
         {/* ── Course list with filters ─────────────────────────────── */}
-        <CourseList upcoming={upcoming} past={past} extras={extras} today={today} settleDays={settleDays} owners={owners} doubleBooked={doubleBooked} />
+        <CourseList upcoming={upcoming} past={past} unlisted={unlisted} extras={extras} today={today} settleDays={settleDays} owners={owners} doubleBooked={doubleBooked} />
       </div>
     </main>
   )

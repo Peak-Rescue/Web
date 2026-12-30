@@ -7,17 +7,16 @@
 
 import { type createAdminClient } from '@/lib/supabase/admin'
 import {
-  rollUpActuals, expenseLineLabel, payLineName, isOurOwnTime, DEFAULT_PAYROLL_LOAD,
+  rollUpActuals, expenseLineLabel, payLineName, DEFAULT_PAYROLL_LOAD,
   type ActualExpenseLine, type CostAccount, type PayLine, type TypedCostLine,
 } from '@/lib/actuals'
 import { pickBillableQuote, pickSeedCoa } from '@/lib/billing-handoff'
-import { courseShortName } from '@/lib/courses'
-import { coaPrice } from '@/lib/estimates'
+import { courseShortName, dayShift } from '@/lib/courses'
 import { fmtMoney, round2 } from '@/lib/expenses'
-import { costUnitPrice, netUnitPrice } from '@/lib/gear-orders'
+import { orderTotal } from '@/lib/gear-orders'
 import {
-  billedTotal, forecastCosts, hasRun, pnlKind, repeatedExpenses,
-  type PnlCourse, type PnlGroup, type PnlLine,
+  billedTotal, hasRun, missingCosts, plannedStandIn, pnlKind, repeatedExpenses, settleFlags,
+  type PnlCourse, type PnlFlag, type PnlGroup, type PnlLine,
 } from '@/lib/pnl'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -27,6 +26,10 @@ type Row = Record<string, unknown>
 export type LooseExpense = { date: string; amount: number; overhead: boolean; label: string; person: string | null }
 
 const PAGE = 1000
+
+/** How close a course has to be before missing travel is worth asking about.
+    Nobody has booked June's flights in January. */
+const ASK_DAYS_AHEAD = 14
 
 /** The whole table. PostgREST stops at a thousand rows without saying so, and
     a total missing its tail looks exactly like a total. A failed read throws
@@ -60,7 +63,7 @@ function dealt(rows: Row[], key: string): Map<string, Row[]> {
 export async function loadPnl(admin: Admin, today: string): Promise<{ courses: PnlCourse[]; loose: LooseExpense[] }> {
   const [
     instances, actuals, accountRows, payRows, costRows, cardRows, expenseRows, overrideRes, orgRes,
-    profiles, roster, clients, quotes, estimates, requests, rates, orders,
+    profiles, roster, clients, quotes, estimates, requests, orders, dismissals,
   ] = await Promise.all([
     all(admin, 'course_instances', 'id, ref_number, course_type, course_category, custom_title, client_id, client_name, status, starts_at, ends_at, internal, all_staff, billing_quote_id'),
     all(admin, 'course_actuals', 'id, instance_id, invoiced, payroll_load_pct'),
@@ -75,12 +78,14 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     all(admin, 'instance_instructors', 'id, instance_id, instructors(id, name, paid_for_days)'),
     all(admin, 'clients', 'id, parent_id, name, is_group'),
     all(admin, 'course_quotes', 'id, instance_id, estimate_id, quote_seq, status, total, archived_at'),
-    all(admin, 'course_estimates', 'id, instance_id, title, margin, price_override, archived_at, created_at, estimate_items(label, qty, rate, rate_id)'),
+    all(admin, 'course_estimates', 'id, instance_id, archived_at, created_at, estimate_items(label, qty, rate)'),
     all(admin, 'invoice_requests', 'id, instance_id, status, amount, quote_number'),
-    all(admin, 'pricing_rates', 'id, own_time'),
-    all(admin, 'gear_orders', 'id, for_instance_id, status, title, discount_percent, cost_percent, gear_order_lines(qty_wanted, qty_offered, removed, unit_price, discount_percent, cost_percent)'),
+    all(admin, 'gear_orders', 'id, for_instance_id, status, title, discount_percent, gear_order_lines(qty_wanted, qty_offered, removed, unit_price, discount_percent)'),
+    admin.from('pnl_flag_dismissals').select('instance_id, flag_key').limit(PAGE),
   ])
-  if (overrideRes.error || orgRes.error) throw new Error('P&L could not read the expense filing or org settings')
+  if (overrideRes.error || orgRes.error || dismissals.error) {
+    throw new Error('P&L could not read the expense filing, org settings or dismissed flags')
+  }
 
   const accounts: CostAccount[] = accountRows
     .filter((a) => a.active)
@@ -92,7 +97,13 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     }))
   const overrides = new Map((overrideRes.data ?? []).map((r) => [r.expense_item_id as string, r.account_id as string]))
   const orgLoad = num((orgRes.data ?? []).find((o) => o.key === 'payroll_load_pct')?.value) ?? DEFAULT_PAYROLL_LOAD
-  const ownTime = new Set(rates.filter((r) => r.own_time).map((r) => r.id as string))
+  const accountNamed = (label: string) => accounts.find((a) => a.label.toLowerCase() === label.toLowerCase())?.id ?? null
+  const dismissedBy = new Map<string, Set<string>>()
+  for (const d of dismissals.data ?? []) {
+    const id = d.instance_id as string
+    dismissedBy.set(id, (dismissedBy.get(id) ?? new Set<string>()).add(d.flag_key as string))
+  }
+  const askUntil = dayShift(today, ASK_DAYS_AHEAD)
 
   const names: Record<string, string> = Object.fromEntries(
     profiles.map((p) => [p.id as string, [p.first_name, p.last_name].filter(Boolean).join(' ') || 'Unknown'])
@@ -153,7 +164,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
     .filter((c) => !c.all_staff)
     .map((c): PnlCourse => {
       const id = c.id as string
-      const flags: string[] = []
+      const found: PnlFlag[] = []
       const when = { status: c.status as string, startsAt: str(c.starts_at), endsAt: str(c.ends_at) }
       const ran = hasRun(when, today)
       const sector = sectorOf(str(c.client_id))
@@ -217,7 +228,20 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         })
       }
 
-      // ── What it was priced at ──
+      // ── What came in ──
+      const billed = billedTotal(
+        (requestsBy.get(id) ?? []).map((r) => ({ status: r.status as string, amount: Number(r.amount ?? 0), quote_number: str(r.quote_number) }))
+      )
+      const entered = invoiced !== null && invoiced > 0 ? invoiced : 0
+      const actualRevenue = round2(entered || billed.total)
+      const actualFrom = entered ? 'Invoiced, from actuals' : billed.total > 0 ? 'Sent to Harken' : 'No invoice yet'
+
+      // ── What looks wrong ──
+      //
+      // The quote and the COA are read from here down: to notice things, and
+      // to stand in for actuals nobody has started.
+      const pricingHref = `/portal/${id}?open=pricing`
+      const open = { kind: 'link' as const, href: pricingHref, label: 'Open actuals' }
       const quoteRows = (quotesBy.get(id) ?? [])
         .map((q) => ({
           id: q.id as string,
@@ -229,127 +253,151 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         }))
         .sort((a, b) => b.quote_seq - a.quote_seq)
       const quote = pickBillableQuote(quoteRows, str(c.billing_quote_id))
+      const quoteSays = quote ? `Quote ${quote.quote_seq} ${quote.status === 'accepted' ? 'was accepted at' : quote.status === 'sent' ? 'was sent at' : 'is a draft at'} ${fmtMoney(quote.total)}.` : ''
       const coas = (coasBy.get(id) ?? [])
         .filter((e) => !e.archived_at)
         .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
         .map((e) => ({
           id: e.id as string,
-          title: e.title as string,
-          margin: num(e.margin),
-          price_override: num(e.price_override),
-          items: ((e.estimate_items ?? []) as Row[]).map((i) => ({
-            label: i.label as string,
-            qty: num(i.qty),
-            rate: Number(i.rate),
-            rate_id: str(i.rate_id),
-          })),
+          items: ((e.estimate_items ?? []) as Row[]).map((i) => ({ label: i.label as string, amount: round2((num(i.qty) ?? 0) * Number(i.rate)) })),
         }))
-      const coa = pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)
-      const coaTotal = coa ? coaPrice(coa) : 0
-      const billed = billedTotal(
-        (requestsBy.get(id) ?? []).map((r) => ({ status: r.status as string, amount: Number(r.amount ?? 0), quote_number: str(r.quote_number) }))
-      )
+      const planned = pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)?.items ?? []
 
-      // Before a course runs, the invoiced box is somebody's note and the
-      // newest quote is the live price. Afterwards it is the other way round.
-      type Money = { amount: number; from: string }
-      const typed: Money | null = invoiced !== null && invoiced > 0 ? { amount: invoiced, from: 'Invoiced, from actuals' } : null
-      const sent: Money | null = billed.total > 0 ? { amount: billed.total, from: 'Sent to Harken' } : null
-      const quoted: Money | null = quote ? { amount: quote.total, from: `Quote ${quote.quote_seq}, ${quote.status}` } : null
-      const priced: Money | null = coaTotal > 0 && coa ? { amount: coaTotal, from: `${coa.title}, not quoted` } : null
-      const money = (ran ? [typed, sent, quoted, priced] : [sent, quoted, typed, priced]).find(Boolean) ?? { amount: 0, from: 'No price yet' }
-
-      if (billed.repeated) flags.push('Sent to Harken twice for the same amount. Counted once.')
-      if (!ran && typed && round2(typed.amount) !== round2(money.amount)) {
-        flags.push(`The actuals say ${fmtMoney(typed.amount)} invoiced.`)
+      // Internal work is not billed and a cancelled course owes no answers.
+      const asks = kind !== 'internal' && when.status !== 'cancelled'
+      const plan = asks ? plannedStandIn({
+        invoiced, billed: billed.total,
+        entries: expenseLines.length + payLines.length + typedLines.length,
+        quoteTotal: quote?.total ?? 0, planned,
+      }) : null
+      const revenue = plan?.revenue ?? actualRevenue
+      const costs = plan?.costs ?? rolled.costsTotal
+      if (plan) {
+        found.push({
+          key: 'planned', blocks: false,
+          text: `Actuals not started. These are the planned numbers. ${quoteSays}`,
+          fix: open,
+        })
       }
+      if (asks && revenue === 0) {
+        found.push({
+          key: 'invoice', blocks: true,
+          text: ['No invoice entered.', quoteSays].filter(Boolean).join(' '),
+          fix: { kind: 'invoiced', suggest: quote?.status === 'accepted' ? quote.total : null },
+        })
+      }
+      if (asks && entered && billed.total > 0 && entered !== billed.total) {
+        found.push({
+          key: `invoiced:${entered}:${billed.total}`, blocks: false,
+          text: `The actuals say ${fmtMoney(entered)} invoiced. Harken was asked for ${fmtMoney(billed.total)}.`,
+          fix: { kind: 'invoiced', suggest: billed.total },
+        })
+      } else if (asks && !ran && entered && quote && quote.total !== entered) {
+        found.push({
+          key: `invoiced:${entered}:${quote.id}:${quote.total}`, blocks: false,
+          text: `The actuals say ${fmtMoney(entered)} invoiced. ${quoteSays}`,
+          fix: { kind: 'invoiced', suggest: quote.total },
+        })
+      }
+      if (billed.repeated) {
+        found.push({
+          key: 'rebilled', blocks: false,
+          text: 'Sent to Harken twice for the same amount. Counted once.',
+          fix: { kind: 'link', href: '/admin/billing', label: 'Open billing' },
+        })
+      }
+
+      // Everybody on the crew who is paid by the day should have a line.
+      const crew = (rosterBy.get(id) ?? []).map((r) => r.instructors as Person).filter((p) => p !== null)
+      const paidIds = new Set(payLines.map((l) => l.instructor_id))
+      const unpaid = crew.filter((p) => p.paid_for_days !== false && !paidIds.has(p.id))
+      const crewWide = payLines.some((l) => !l.instructor_id && l.amount !== 0)
+      if (asks && !plan && ran && rolled.payTotal === 0 && (crew.length === 0 || unpaid.length > 0)) {
+        found.push({ key: 'pay', blocks: true, text: 'No instructor pay entered.', fix: open })
+      } else if (asks && !plan && ran && unpaid.length > 0 && !crewWide) {
+        found.push({
+          key: `pay:${unpaid.map((p) => p.id).sort().join()}`, blocks: false,
+          text: `No pay entered for ${unpaid.map((p) => p.name).join(', ')}.`, fix: open,
+        })
+      }
+      if (asks && !plan && !ran && rolled.costsTotal === 0) {
+        found.push({ key: 'costs', blocks: true, text: 'Nothing booked yet.', fix: open })
+      }
+
+      // Kit the client was priced for this course. Bought or not is a thing
+      // only we know, and the order does not say.
+      const typedForMatch = typedLines.map((l) => ({ description: l.description, amount: l.amount }))
+      const hasGear = typedForMatch.some((l) => l.amount !== 0 && /gear purchase/i.test(l.description ?? ''))
+        || missingCosts({ planned: [{ label: 'gear', amount: 1 }], typed: typedForMatch, expenseCategories: [] }).length === 0
+      let gearAsked = false
+      for (const o of asks ? ordersBy.get(id) ?? [] : []) {
+        if (o.status === 'draft' || hasGear) continue
+        const { total } = orderTotal(
+          ((o.gear_order_lines ?? []) as Row[]).map((l) => ({
+            qty: num(l.qty_wanted) ?? num(l.qty_offered), removed: Boolean(l.removed),
+            unit_price: num(l.unit_price), discount_percent: num(l.discount_percent),
+          })),
+          num(o.discount_percent)
+        )
+        if (total <= 0) continue
+        gearAsked = true
+        found.push({
+          key: `gear:${o.id}:${total}`, blocks: false,
+          text: `“${str(o.title) ?? 'A gear order'}” is ${fmtMoney(total)} to the client. No gear purchase is in the actuals.`,
+          fix: { kind: 'cost', description: `Gear purchase: ${str(o.title) ?? 'client order'}`, accountId: accountNamed('Materials') },
+        })
+      }
+
+      if (asks && rolled.costsTotal !== 0 && (ran || (when.startsAt && when.startsAt <= askUntil))) {
+        for (const m of missingCosts({ planned, typed: typedForMatch, expenseCategories: expenseLines.map((l) => l.category) })) {
+          if (m.key === 'gear' && (gearAsked || hasGear)) continue
+          found.push({
+            key: m.key, blocks: false,
+            text: `${m.label} was planned. None is in the actuals.`,
+            fix: { kind: 'cost', description: m.label, accountId: accountNamed(m.account) },
+          })
+        }
+      }
+
+      // The actuals start life as a copy of the COA (188). A line still equal
+      // to it may be the real figure or may be a guess nobody has replaced.
+      for (const l of asks ? costBy.get(id) ?? [] : []) {
+        const amount = Number(l.amount)
+        if (amount === 0 || !planned.some((p) => p.label === l.description && p.amount === amount)) continue
+        found.push({
+          key: `planned:${l.id}:${amount}`, blocks: false,
+          text: `${l.description}, ${fmtMoney(amount)}, is still the planned figure. Dismiss if it is what we paid.`,
+          fix: { kind: 'costLine', id: l.id as string, amount },
+        })
+      }
+
       const twice = repeatedExpenses(expenseLines.filter((l) => l.submitted))
       if (twice.total > 0) {
-        flags.push(`${fmtMoney(twice.total)} may be claimed twice, on two of ${twice.people.join(' and ')}’s expense reports.`)
+        found.push({
+          key: `twice:${twice.total}`, blocks: false,
+          text: `${fmtMoney(twice.total)} may be claimed twice, on two of ${twice.people.join(' and ')}’s expense reports.`,
+          fix: { kind: 'link', href: '/admin/expenses', label: 'Open expenses' },
+        })
       }
-      if (rolled.pending.amount > 0) flags.push(`${fmtMoney(rolled.pending.amount)} in draft expense reports, not counted.`)
+      if (rolled.pending.amount > 0) {
+        const who = [...new Set(rolled.pending.lines.map((l) => l.personName).filter(Boolean))].join(', ')
+        found.push({
+          key: `draft:${rolled.pending.amount}`, blocks: false,
+          text: `${fmtMoney(rolled.pending.amount)} is in a draft expense report${who ? ` (${who})` : ''} and not counted.`,
+          fix: { kind: 'link', href: '/admin/expenses', label: 'Open expenses' },
+        })
+      }
 
-      const base = {
+      return {
         id, ref: c.ref_number as number,
         name: courseShortName(c.course_type as string, str(c.custom_title)),
         client: str(c.client_name)?.trim() || null,
         sector, kind, ...when,
-        revenue: round2(money.amount), revenueFrom: money.from,
-      }
-
-      if (ran) {
-        const crew = (rosterBy.get(id) ?? []).map((r) => r.instructors as Person).filter((p) => p !== null)
-        const payExpected = crew.length === 0 || crew.some((p) => p.paid_for_days !== false)
-        const missing: string[] = []
-        // Internal work never bills, so an empty invoice there is finished.
-        if (kind !== 'internal') {
-          if (!typed && !sent) missing.push('invoice')
-          if (rolled.payTotal === 0 && payExpected) missing.push('instructor pay')
-        }
-        if (missing.length) flags.unshift(`Missing ${missing.join(' and ')}.`)
-        return {
-          ...base,
-          revenue: kind === 'internal' && !typed && !sent ? 0 : base.revenue,
-          revenueFrom: kind === 'internal' && !typed && !sent ? 'Internal' : base.revenueFrom,
-          basis: missing.length && when.status !== 'cancelled' ? 'unfinished' : 'actual',
-          costs: rolled.costsTotal,
-          net: round2((kind === 'internal' && !typed && !sent ? 0 : base.revenue) - rolled.costsTotal),
-          groups: booked, booked: [], flags,
-        }
-      }
-
-      // ── What it should cost ──
-      const planned: PnlLine[] = (coa?.items ?? [])
-        .map((i) => ({ label: i.label, note: i.qty === null ? 'no quantity' : `${i.qty} × ${fmtMoney(i.rate)}`, amount: round2((i.qty ?? 0) * i.rate) }))
-      const isCrew = (coa?.items ?? []).map((i) => isOurOwnTime(i, ownTime))
-      const crewLines = planned.filter((_, n) => isCrew[n])
-      const otherLines = planned.filter((_, n) => !isCrew[n])
-
-      // Kit priced for the course. The price already includes it, so its cost
-      // has to be here too. At our cost where that is known, else theirs.
-      let atRetail = false
-      for (const o of ordersBy.get(id) ?? []) {
-        if (o.status === 'draft') continue
-        let total = 0
-        for (const l of (o.gear_order_lines ?? []) as Row[]) {
-          const qty = num(l.qty_wanted) ?? num(l.qty_offered) ?? 0
-          const price = num(l.unit_price)
-          if (l.removed || qty <= 0 || price === null) continue
-          const ours = costUnitPrice(price, num(l.cost_percent), num(o.cost_percent))
-          if (ours === null) atRetail = true
-          total += qty * (ours ?? netUnitPrice(price, num(l.discount_percent), num(o.discount_percent)))
-        }
-        if (total > 0) otherLines.push({ label: str(o.title) ?? 'Gear order', note: 'gear order', amount: round2(total) })
-      }
-      if (atRetail) flags.push('Client gear is counted at the price they were quoted. Our cost is not entered.')
-
-      const sum = (ls: PnlLine[]) => round2(ls.reduce((s, l) => s + l.amount, 0))
-      const cost = forecastCosts({
-        plannedCrew: sum(crewLines),
-        plannedOther: sum(otherLines),
-        bookedCrew: rolled.instructorPay,
-        bookedOther: round2(rolled.costsTotal - rolled.instructorPay),
-      })
-      if (coas.length > 1 && coa) flags.push(`${coas.length} COAs. Costs use ${coa.title}.`)
-      if (quote && quote.status !== 'accepted' && !sent) flags.push('Price not accepted yet.')
-
-      const missing = [money.amount > 0 ? null : 'price', cost.total > 0 ? null : 'COA'].filter(Boolean)
-      if (missing.length && kind !== 'internal') flags.unshift(`Missing ${missing.join(' and ')}.`)
-
-      const groups: PnlGroup[] = []
-      const push = (label: string, total: number, lines: PnlLine[]) => {
-        if (total === 0) return
-        const over = round2(total - sum(lines))
-        groups.push({ label, total, lines: over > 0 ? [...lines, { label: 'Booked over plan', note: null, amount: over }] : lines })
-      }
-      push('Crew, planned', cost.crew, crewLines)
-      push('Everything else, planned', cost.other, otherLines)
-      return {
-        ...base,
-        basis: missing.length && kind !== 'internal' && when.status !== 'cancelled' ? 'unfinished' : 'forecast',
-        costs: cost.total,
-        net: round2(base.revenue - cost.total),
-        groups, booked, flags,
+        revenue, revenueFrom: kind === 'internal' && revenue === 0 ? 'Internal' : plan ? `Planned, quote ${quote?.quote_seq}` : actualFrom,
+        costs,
+        net: round2(revenue - costs),
+        groups: plan ? [{ label: 'Planned costs', total: plan.costs, lines: plan.lines }] : booked,
+        ...settleFlags(found, dismissedBy.get(id) ?? new Set(), ran, Boolean(plan)),
       }
     })
     .sort((a, b) => (a.startsAt ?? 'z').localeCompare(b.startsAt ?? 'z') || a.ref - b.ref)

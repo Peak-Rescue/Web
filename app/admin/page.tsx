@@ -280,6 +280,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
       noClass: isSession(i) && !(i.instance_instructors ?? []).some((r) => r.in_charge),
       category: i.course_category ?? null,
       internal: !!i.internal,
+      refNumber: i.ref_number,
       name: courseShortName(i.course_type, i.custom_title),
       client: i.client_name,
       location: i.location,

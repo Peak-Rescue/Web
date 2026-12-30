@@ -12,6 +12,7 @@ import {
 import { billTo, parseContacts } from '@/lib/contacts'
 import { NEEDS, matchesNeeds } from '@/lib/course-needs'
 import { type CourseOwner } from '@/lib/course-owner'
+import { courseNumberIn, courseRef, matchesCourseSearch } from '@/lib/course-search'
 import CourseQuickActions from './CourseQuickActions'
 
 const STATUS_OPTIONS = COURSE_STATUSES
@@ -139,7 +140,7 @@ function InstanceCard({
                 {inst.status}
               </span>
             )}
-            <span className="text-xs font-mono text-zinc-500">PR-{String(inst.ref_number).padStart(4, '0')}</span>
+            <span className="text-xs font-mono text-zinc-500">{courseRef(inst.ref_number)}</span>
             <span className="font-medium truncate">{displayName}</span>
             {/* The list has no colour coding, so the flag is a word here. */}
             {inst.internal && (
@@ -283,6 +284,7 @@ function typeKey(i: Instance) {
 export default function CourseList({
   upcoming,
   past,
+  unlisted,
   extras,
   today,
   settleDays,
@@ -291,6 +293,8 @@ export default function CourseList({
 }: {
   upcoming: Instance[]
   past: Instance[]
+  /** Internal courses and meetings, kept off the list and found by number. */
+  unlisted: { id: string; ref_number: number; name: string; client_name: string | null; starts_at: string | null; ends_at: string | null }[]
   /** Per-course state the list's own query doesn't carry — the schedule, the
       curriculum, the gear list, the quotes and who has been asked to staff it.
       Loaded for the upcoming courses only: a course that has already run is
@@ -382,17 +386,13 @@ export default function CourseList({
     // "No owner" is a pick like anybody else's name: it is the set of courses
     // nobody has taken on, which is the set worth looking at first.
     if (whose.size > 0 && !whose.has(inst.owner_id ?? 'none')) return false
-    const q = query.trim().toLowerCase()
-    if (!q) return true
-    const haystack = [
-      courseShortName(inst.course_type, inst.custom_title),
-      `pr-${String(inst.ref_number).padStart(4, '0')}`,
-      String(inst.ref_number),
-      inst.client_name ?? '',
-      inst.location ?? '',
-    ].join(' ').toLowerCase()
-    return q.split(/\s+/).every(term => haystack.includes(term))
+    return matchesCourseSearch(query, inst.ref_number, [
+      courseShortName(inst.course_type, inst.custom_title), inst.client_name, inst.location,
+    ])
   }
+
+  const wanted = courseNumberIn(query)
+  const foundUnlisted = wanted === null ? [] : unlisted.filter(i => i.ref_number === wanted)
 
   const shownUpcoming = filtering ? upcoming.filter(matches) : upcoming
   const shownPast     = filtering ? past.filter(matches) : past
@@ -583,6 +583,22 @@ export default function CourseList({
           billed is still work, and one that ran last month and was paid is
           not. So the middle section empties itself as the money lands, and
           the working page stays the same size however many courses we run. */}
+      {foundUnlisted.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-xs font-semibold uppercase tracking-widest text-zinc-500 mb-3">Internal</h2>
+          {foundUnlisted.map(i => (
+            <Link key={i.id} href={`/portal/${i.id}`} className="block p-4 bg-zinc-900 rounded-lg border border-zinc-800 hover:border-zinc-600 transition-colors">
+              <span className="text-xs font-mono text-zinc-500 mr-2">{courseRef(i.ref_number)}</span>
+              <span className="font-semibold">{i.name}</span>
+              <span className="text-sm text-zinc-400">
+                {i.client_name && ` · ${i.client_name}`}
+                {i.starts_at && ` · ${formatDateRange(i.starts_at, i.ends_at ?? i.starts_at)}`}
+              </span>
+            </Link>
+          ))}
+        </section>
+      )}
+
       <Section
         title="Upcoming & active"
         rows={shownUpcoming}

@@ -5,7 +5,8 @@ import { isInstanceRole } from '@/lib/staffing-roles'
 import { revalidatePath } from 'next/cache'
 import { requireAdminUser } from '@/lib/course-access'
 import { round2 } from '@/lib/expenses'
-import { routeReassignments, DEFAULT_PAYROLL_LOAD } from '@/lib/actuals'
+import { routeReassignments } from '@/lib/actuals'
+import { actualsRow } from '@/lib/actuals-row'
 import { type PayTerms } from '@/lib/pay'
 import { chooseRecipients, describeForBiller } from '@/lib/billing'
 import { courseShortName } from '@/lib/courses'
@@ -23,39 +24,10 @@ function revalidateCourse(instanceId: string) {
   revalidatePath('/admin/courses')
 }
 
-/** The actuals row, made on first touch. Every write below goes through here,
-    so a course that has never been reconciled carries no row at all — an
-    empty row and no row would otherwise be two ways of saying nothing, and
-    the year's totals would have to know the difference. */
+/** Who is asking, then the course's actuals row (see lib/actuals-row.ts). */
 async function ensureActuals(instanceId: string) {
   const { admin } = await requireAdminUser()
-  const { data: existing } = await admin
-    .from('course_actuals')
-    .select('id')
-    .eq('instance_id', instanceId)
-    .maybeSingle()
-  if (existing) return { admin, id: existing.id as string }
-
-  // The payroll load is stamped on, not followed. The org-wide figure is
-  // where a course starts; from here it is this course's own, so putting the
-  // org number up next season cannot move a net that has already been read
-  // and closed against. Re-adopting today's figure is one click in the panel.
-  const { data: orgLoad } = await admin
-    .from('org_settings')
-    .select('value')
-    .eq('key', 'payroll_load_pct')
-    .maybeSingle()
-
-  const { data, error } = await admin
-    .from('course_actuals')
-    .insert({
-      instance_id: instanceId,
-      payroll_load_pct: orgLoad ? Number(orgLoad.value) : DEFAULT_PAYROLL_LOAD,
-    })
-    .select('id')
-    .single()
-  if (error || !data) throw new Error(error?.message ?? 'Could not start the actuals for this course')
-  return { admin, id: data.id as string }
+  return { admin, id: await actualsRow(admin, instanceId) }
 }
 
 function money(value: string | null | undefined): number | null {

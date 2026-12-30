@@ -24,6 +24,7 @@ export type CalendarCourse = {
   /** A meeting week nobody has signed up to teach. */
   noClass?: boolean
   // Optional structured fields for the hover tooltip (falls back to label).
+  refNumber?: number
   name?: string
   client?: string | null
   location?: string | null

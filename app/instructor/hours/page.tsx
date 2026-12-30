@@ -71,7 +71,7 @@ export default async function HoursPage({
     const [{ data: instances }, { data: offDays }, { data: rates }] = await Promise.all([
       admin
         .from('course_instances')
-        .select('id, course_type, course_category, custom_title, client_name, internal, location, region, status, starts_at, ends_at, start_time')
+        .select('id, ref_number, course_type, course_category, custom_title, client_name, internal, location, region, status, starts_at, ends_at, start_time')
         .in('id', ids)
         .neq('status', 'cancelled')
         // A course either side of the period can still put a travel day
@@ -104,6 +104,7 @@ export default async function HoursPage({
     .filter((c) => c.starts_at)
     .map((c) => ({
       id: c.id,
+      refNumber: (c as { ref_number?: number }).ref_number,
       label: courseShortName(c.course_type, c.custom_title).trim(),
       starts_at: c.starts_at!,
       ends_at: c.ends_at ?? c.starts_at!,
