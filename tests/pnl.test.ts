@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { canSeePnl } from '@/lib/pnl-access'
 import {
-  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, gearCost, invoiceState, pnlKind,
+  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, countCourse, countSection, gearCost, invoiceState, isCounted, pnlKind,
   repeatedExpenses, settleFlags, totalsOf, type PnlCourse,
 } from '@/lib/pnl'
 import { COURSE_STATUSES } from '@/lib/course-status'
@@ -27,7 +27,7 @@ describe('fixing a flag', () => {
   it('asks who is writing in every action', () => {
     const src = readFileSync('app/admin/pnl/actions.ts', 'utf8')
     const bodies = src.split('export async function ').slice(1)
-    expect(bodies.length).toBe(5)
+    expect(bodies.length).toBe(4)
     for (const b of bodies) expect(b.split('\n')[1], b.split('(')[0]).toContain('await reader()')
   })
 })
@@ -116,11 +116,23 @@ describe('filters', () => {
     expect(matchesPnl({ ...c, startsAt: null }, DEFAULT_FILTERS)).toBe(true)
     expect(matchesPnl({ ...c, startsAt: null }, { ...DEFAULT_FILTERS, to: '2030-01-01' })).toBe(false)
   })
+  it('leaves out a section or a course, and brings either back', () => {
+    const done = { ref: 1, basis: 'actual' as const }, bare = { ref: 2, basis: 'unfinished' as const }
+    expect([isCounted(done, DEFAULT_FILTERS), isCounted(bare, DEFAULT_FILTERS)]).toEqual([true, false])
+    const one = countCourse(countCourse(DEFAULT_FILTERS, done, false), bare, true)
+    expect([isCounted(done, one), isCounted(bare, one)]).toEqual([false, true])
+    expect(countCourse(countCourse(one, done, true), bare, false)).toEqual(DEFAULT_FILTERS)
+    const all = countSection(one, 'actual', [1], true)
+    expect([isCounted(done, all), isCounted(bare, all)]).toEqual([true, true])
+    expect(countSection(all, 'unfinished', [2], false)).toEqual(DEFAULT_FILTERS)
+    // Its own answer follows a course into another section.
+    expect(isCounted({ ref: 2, basis: 'actual' }, one)).toBe(true)
+  })
   it('survives a trip through the address', () => {
     const read = (f: typeof DEFAULT_FILTERS) => filtersFromQuery(Object.fromEntries(new URLSearchParams(filtersToQuery(f))), COURSE_STATUSES)
-    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', invoice: 'paid' as const, q: 'sts', noCourse: true }
+    const f = { from: '2026-01-01', to: '2026-12-31', statuses: ['tentative'], kinds: ['military' as const], sector: 'PJs', invoice: 'paid' as const, q: 'sts', ignored: ['planned' as const], countedRefs: [12], ignoredRefs: [131, 7] }
     expect(read(f)).toEqual(f)
     expect(read(DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS)
-    expect(read({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })).toEqual({ ...DEFAULT_FILTERS, statuses: [], kinds: [] })
+    expect(read({ ...DEFAULT_FILTERS, statuses: [], kinds: [], ignored: [] })).toEqual({ ...DEFAULT_FILTERS, statuses: [], kinds: [], ignored: [] })
   })
 })

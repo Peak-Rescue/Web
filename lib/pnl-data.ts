@@ -199,7 +199,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         invoiced: invoiced ?? 0,
       })
       const expenseLine = (l: ActualExpenseLine): PnlLine => ({ label: expenseLineLabel(l), note: l.personName, amount: l.amount })
-      const typedLine = (l: TypedCostLine): PnlLine => ({ label: l.description?.trim() || 'Cost', note: l.cardholder ?? null, amount: l.amount, flag: `planned:${l.id}:${l.amount}` })
+      const typedLine = (l: TypedCostLine): PnlLine => ({ label: l.description?.trim() || 'Cost', note: l.cardholder ?? null, amount: l.amount })
       const booked: PnlGroup[] = rolled.accounts
         .filter((a) => a.total !== 0)
         .map((a) => ({ label: a.account.label, total: a.total, lines: [...a.typedLines.map(typedLine), ...a.expenseLines.map(expenseLine)] }))
@@ -365,18 +365,6 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         }
       }
 
-      // The actuals start life as a copy of the COA (188). A line still equal
-      // to it may be the real figure or may be a guess nobody has replaced.
-      for (const l of asks ? costBy.get(id) ?? [] : []) {
-        const amount = Number(l.amount)
-        if (amount === 0 || !coa.some((p) => p.label === l.description && p.amount === amount)) continue
-        found.push({
-          key: `planned:${l.id}:${amount}`, label: String(l.description), side: 'cost', blocks: false,
-          text: 'Still the planned figure. Dismiss if it is what we paid.',
-          fix: { kind: 'costLine', id: l.id as string, amount },
-        })
-      }
-
       const twice = repeatedExpenses(expenseLines.filter((l) => l.submitted))
       if (twice.total > 0) {
         found.push({
@@ -412,7 +400,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         revenue, revenueFrom: kind === 'internal' && revenue === 0 ? 'Internal' : quoted ? `Quote ${quote?.quote_seq}, not invoiced` : actualFrom,
         costs,
         net: round2(revenue - costs),
-        groups: groups.map((g) => ({ ...g, lines: g.lines.map((l) => ({ ...l, flag: found.find((f) => f.key === l.flag)?.key })) })),
+        groups,
         ...settleFlags(found, waved, ran, planned.total > 0 && !waved.has(planned.key)),
       }
     })

@@ -54,16 +54,6 @@ export async function addCost(instanceId: string, description: string, accountId
   return error ? { error: error.message } : done(instanceId)
 }
 
-export async function correctCost(instanceId: string, itemId: string, raw: string): Promise<Result> {
-  const { admin } = await reader()
-  const amount = amountFrom(raw)
-  if (amount === null) return BAD_AMOUNT
-  const { data, error } = await admin
-    .from('course_cost_items').update({ amount }).eq('id', itemId).eq('instance_id', instanceId).select('id')
-  if (error) return { error: error.message }
-  return data.length ? done(instanceId) : { error: 'That cost line is gone. Reload the page.' }
-}
-
 export async function dismissFlag(instanceId: string, key: string): Promise<Result> {
   const { user, admin } = await reader()
   const { error } = await admin

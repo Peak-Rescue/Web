@@ -16,8 +16,8 @@ import { matchesCourseSearch } from '@/lib/course-search'
 export type PnlKind = 'military' | 'civilian' | 'internal'
 export type PnlBasis = 'actual' | 'upcoming' | 'planned' | 'unfinished'
 
-/** `flag` names an open question about this very line. */
-export type PnlLine = { label: string; note: string | null; amount: number; flag?: string; href?: string }
+export type PnlLine = { label: string; note: string | null; amount: number; href?: string }
+/** `flag` names an open question about the whole group. */
 export type PnlGroup = { label: string; total: number; lines: PnlLine[]; flag?: string }
 
 /** Where the money has got to, by the billing page Harken works from.
@@ -37,8 +37,6 @@ export type PnlFix =
   | { kind: 'invoiced'; suggest: number | null }
   /** A cost the actuals have no line for. */
   | { kind: 'cost'; description: string; accountId: string | null }
-  /** A cost line that is there and may be wrong. */
-  | { kind: 'costLine'; id: string; amount: number }
   /** Something only another screen can do. */
   | { kind: 'link'; href: string; label: string }
 
@@ -218,6 +216,11 @@ export function totalsOf(courses: Pick<PnlCourse, 'revenue' | 'costs'>[], noCour
   return { count: courses.length, revenue, costs, net, margin: revenue > 0 ? net / revenue : null }
 }
 
+/** What can be left out of the totals in one go: a pile of courses, or the
+    expenses that belong to none. */
+export type PnlSection = PnlBasis | 'loose'
+const SECTION_IDS: PnlSection[] = ['actual', 'upcoming', 'planned', 'unfinished', 'loose']
+
 export type PnlFilters = {
   from: string
   to: string
@@ -226,8 +229,13 @@ export type PnlFilters = {
   sector: string
   invoice: PnlInvoice | ''
   q: string
-  /** Whether expenses on no course count in the totals. */
-  noCourse: boolean
+  /** Whole sections left out of the totals. */
+  ignored: PnlSection[]
+  /** Courses answered for one at a time, by number, whatever their section
+      says. Two lists rather than one that flips the section, so a course that
+      changes section keeps the answer it was given. */
+  countedRefs: number[]
+  ignoredRefs: number[]
 }
 
 export const DEFAULT_FILTERS: PnlFilters = {
@@ -238,7 +246,9 @@ export const DEFAULT_FILTERS: PnlFilters = {
   sector: '',
   invoice: '',
   q: '',
-  noCourse: false,
+  ignored: ['unfinished', 'loose'],
+  countedRefs: [],
+  ignoredRefs: [],
 }
 
 /** A course belongs to the day it starts. One with no dates is on the list
@@ -253,6 +263,29 @@ export function matchesPnl(c: PnlCourse, f: PnlFilters): boolean {
   return matchesCourseSearch(f.q, c.ref, [c.name, c.client])
 }
 
+/** Whether a course is in the totals. */
+export function isCounted(c: Pick<PnlCourse, 'ref' | 'basis'>, f: PnlFilters): boolean {
+  if (f.ignoredRefs.includes(c.ref)) return false
+  return f.countedRefs.includes(c.ref) || !f.ignored.includes(c.basis)
+}
+
+/** One course in or out, leaving no answer behind when its section agrees. */
+export function countCourse(f: PnlFilters, c: Pick<PnlCourse, 'ref' | 'basis'>, on: boolean): PnlFilters {
+  const rest = { ...f, countedRefs: f.countedRefs.filter((r) => r !== c.ref), ignoredRefs: f.ignoredRefs.filter((r) => r !== c.ref) }
+  if (isCounted(c, rest) === on) return rest
+  return on ? { ...rest, countedRefs: [...rest.countedRefs, c.ref] } : { ...rest, ignoredRefs: [...rest.ignoredRefs, c.ref] }
+}
+
+/** A whole section in or out, which overrules the courses in it. */
+export function countSection(f: PnlFilters, section: PnlSection, refsInIt: number[], on: boolean): PnlFilters {
+  return {
+    ...f,
+    ignored: SECTION_IDS.filter((s) => (s === section ? !on : f.ignored.includes(s))),
+    countedRefs: f.countedRefs.filter((r) => !refsInIt.includes(r)),
+    ignoredRefs: f.ignoredRefs.filter((r) => !refsInIt.includes(r)),
+  }
+}
+
 /** Filters live in the address, so a view survives opening a course and coming
     back, and can be sent to the other reader. Only what differs is written. */
 export function filtersToQuery(f: PnlFilters): string {
@@ -264,13 +297,16 @@ export function filtersToQuery(f: PnlFilters): string {
   if (f.sector) p.set('sector', f.sector)
   if (f.invoice) p.set('invoice', f.invoice)
   if (f.q) p.set('q', f.q)
-  if (f.noCourse) p.set('nocourse', '1')
+  if (f.ignored.join() !== DEFAULT_FILTERS.ignored.join()) p.set('ignore', f.ignored.join() || 'none')
+  if (f.countedRefs.length > 0) p.set('count', f.countedRefs.join())
+  if (f.ignoredRefs.length > 0) p.set('skip', f.ignoredRefs.join())
   return p.toString()
 }
 
 export function filtersFromQuery(q: Record<string, string | string[] | undefined>, statuses: readonly string[]): PnlFilters {
   const one = (k: string) => (typeof q[k] === 'string' ? (q[k] as string) : '')
   const day = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(one(k)) ? one(k) : '')
+  const refs = (k: string) => one(k).split(',').filter((n) => /^\d+$/.test(n)).map(Number)
   const kinds: PnlKind[] = ['military', 'civilian', 'internal']
   return {
     from: day('from'),
@@ -280,6 +316,8 @@ export function filtersFromQuery(q: Record<string, string | string[] | undefined
     sector: one('sector'),
     invoice: INVOICE_STATES.find((s) => s.id === one('invoice'))?.id ?? '',
     q: one('q'),
-    noCourse: one('nocourse') === '1',
+    ignored: one('ignore') ? SECTION_IDS.filter((s) => one('ignore').split(',').includes(s)) : DEFAULT_FILTERS.ignored,
+    countedRefs: refs('count'),
+    ignoredRefs: refs('skip'),
   }
 }

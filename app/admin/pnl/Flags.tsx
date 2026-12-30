@@ -5,7 +5,7 @@ import Link from 'next/link'
 import type { PnlCourse, PnlFlag } from '@/lib/pnl'
 import { fmtMoney } from '@/lib/expenses'
 import { btn } from '@/lib/ui'
-import { addCost, correctCost, dismissFlag, enterInvoiced, restoreFlag } from './actions'
+import { addCost, dismissFlag, enterInvoiced, restoreFlag } from './actions'
 
 /** What has been left out or waved off, each a click from coming back. */
 export function Dismissed({ course }: { course: PnlCourse }) {
@@ -46,12 +46,11 @@ export function FlagLine({ courseId, flag, amount: standing }: { courseId: strin
   const { fix } = flag
   const { busy, error, save } = useSave()
   const [amount, setAmount] = useState(
-    fix.kind === 'invoiced' && fix.suggest ? String(fix.suggest) : fix.kind === 'costLine' ? String(fix.amount) : ''
+    fix.kind === 'invoiced' && fix.suggest ? String(fix.suggest) : ''
   )
   const submit = () => {
     if (fix.kind === 'invoiced') save(() => enterInvoiced(courseId, amount))
     if (fix.kind === 'cost') save(() => addCost(courseId, fix.description, fix.accountId, amount))
-    if (fix.kind === 'costLine') save(() => correctCost(courseId, fix.id, amount))
   }
   const shown = standing ?? flag.amount
   const what = fix.kind === 'invoiced' ? 'Amount invoiced' : fix.kind === 'cost' ? `${fix.description}, what we paid` : 'What we paid'

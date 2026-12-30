@@ -6,7 +6,7 @@ import InfoHint from '@/components/InfoHint'
 import { COURSE_STATUSES, COURSE_STATUS_STYLES } from '@/lib/course-status'
 import { fmtMoney } from '@/lib/expenses'
 import {
-  DEFAULT_FILTERS, INVOICE_STATES, filtersToQuery, matchesPnl, totalsOf,
+  DEFAULT_FILTERS, INVOICE_STATES, countCourse, countSection, filtersToQuery, isCounted, matchesPnl, totalsOf,
   type PnlBasis, type PnlCourse, type PnlFilters, type PnlGroup, type PnlInvoice, type PnlKind, type PnlTotals,
 } from '@/lib/pnl'
 import type { LooseExpense } from '@/lib/pnl-data'
@@ -23,7 +23,7 @@ const SECTIONS: { basis: PnlBasis; title: string; hint: string }[] = [
   { basis: 'actual', title: 'Done', hint: 'What we are paid, less what the actuals hold. Flagged lines are not confirmed.' },
   { basis: 'upcoming', title: 'Upcoming, so far', hint: 'What we are paid, less what is booked so far. Flagged lines are not confirmed. Costs still to come are not in here, so the net will fall.' },
   { basis: 'planned', title: 'Planned costs, actuals not started', hint: 'No real cost is entered yet, so the COA stands in. The first real cost replaces all of it.' },
-  { basis: 'unfinished', title: 'Missing key numbers', hint: 'Nothing to go by for the revenue or for the costs, not even a quote or a plan. These stay out of the totals until that is entered or dismissed.' },
+  { basis: 'unfinished', title: 'Missing key numbers', hint: 'Nothing to go by for the revenue or for the costs, not even a quote or a plan. Left out of the totals unless ticked.' },
 ]
 
 const whole = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
@@ -52,8 +52,6 @@ export default function PnlBoard({
   initial: PnlFilters
 }) {
   const [filters, setFilters] = useState(initial)
-  const [withUnfinished, setWithUnfinished] = useState(false)
-  const [flaggedOnly, setFlaggedOnly] = useState(false)
 
   const change = (patch: Partial<PnlFilters>) => {
     const next = { ...filters, ...patch }
@@ -67,14 +65,11 @@ export default function PnlBoard({
 
   const sectors = useMemo(() => [...new Set(courses.map((c) => c.sector).filter((s): s is string => Boolean(s)))].sort(), [courses])
   const shown = useMemo(() => courses.filter((c) => matchesPnl(c, filters)), [courses, filters])
-  const flagged = shown.filter((c) => c.flags.length > 0)
-  const listed = flaggedOnly ? flagged : shown
-  const counted = shown.filter((c) => withUnfinished || c.basis !== 'unfinished')
+  const counted = shown.filter((c) => isCounted(c, filters))
   const looseShown = loose.filter((l) => (!filters.from || l.date >= filters.from) && (!filters.to || l.date <= filters.to))
+  const looseCounted = !filters.ignored.includes('loose')
   const looseSum = looseShown.reduce((s, l) => s + l.amount, 0)
-  const total = totalsOf(counted, filters.noCourse ? looseSum : 0)
-  const planned = shown.filter((c) => c.basis === 'planned').length
-  const unfinished = shown.filter((c) => c.basis === 'unfinished').length
+  const total = totalsOf(counted, looseCounted ? looseSum : 0)
 
   const year = Number(today.slice(0, 4))
   const ranges = [
@@ -149,7 +144,8 @@ export default function PnlBoard({
         <Tile label="Net" value={whole(total.net)} colour={netColour(total.net)} />
         <Tile label="Margin" value={pct(total.margin)} />
       </div>
-      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs mb-3">
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs mb-8">
+        <span className="text-zinc-300">{total.count} of {shown.length} {shown.length === 1 ? 'course' : 'courses'} counted</span>
         {INVOICE_STATES.map((s) => {
           const sum = totalsOf(counted.filter((c) => c.invoice === s.id)).revenue
           return sum === 0 ? null : (
@@ -157,41 +153,20 @@ export default function PnlBoard({
           )
         })}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 mb-8 min-h-5">
-        <span>{total.count} {total.count === 1 ? 'course' : 'courses'} counted{planned > 0 && `, ${planned} on planned costs`}</span>
-        <span className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        {(flagged.length > 0 || flaggedOnly) && (
-          <label className="flex items-center gap-2 cursor-pointer hover:text-zinc-300">
-            <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} className="accent-pr-red" />
-            List only the {flagged.length} flagged
-          </label>
-        )}
-        {unfinished > 0 && (
-          <label className="flex items-center gap-2 cursor-pointer hover:text-zinc-300">
-            <input type="checkbox" checked={withUnfinished} onChange={(e) => setWithUnfinished(e.target.checked)} className="accent-pr-red" />
-            Count {unfinished} missing key numbers
-          </label>
-        )}
-        {(looseShown.length > 0 || filters.noCourse) && (
-          <span className="flex items-center gap-1">
-            <label className="flex items-center gap-2 cursor-pointer hover:text-zinc-300">
-              <input type="checkbox" checked={filters.noCourse} onChange={(e) => change({ noCourse: e.target.checked })} className="accent-pr-red" />
-              Count {whole(looseSum)} on no course
-            </label>
-            <InfoHint text="Expenses not attached to a course, in the dates picked. They have no client, so the military, civilian, sector and status filters do not narrow them." />
-          </span>
-        )}
-        </span>
-      </div>
-
       {shown.length === 0 && <p className="text-sm text-zinc-500 py-8 text-center">No courses match.</p>}
       {SECTIONS.map((s) => {
-        const rows = listed.filter((c) => c.basis === s.basis)
+        const rows = shown.filter((c) => c.basis === s.basis)
         if (rows.length === 0) return null
-        return <Section key={s.basis} title={s.title} hint={s.hint} rows={rows} totals={totalsOf(rows)} />
+        return (
+          <Section
+            key={s.basis} title={s.title} hint={s.hint} rows={rows} filters={filters}
+            onSection={(on) => change(countSection(filters, s.basis, rows.map((c) => c.ref), on))}
+            onCourse={(c, on) => change(countCourse(filters, c, on))}
+          />
+        )
       })}
 
-      {looseShown.length > 0 && <Loose lines={looseShown} counted={filters.noCourse} />}
+      {looseShown.length > 0 && <Loose lines={looseShown} counted={looseCounted} onCount={(on) => change(countSection(filters, 'loose', [], on))} />}
     </>
   )
 }
@@ -215,27 +190,50 @@ function Tile({ label, value, colour = 'text-white' }: { label: string; value: s
 
 // One grid for the heading, every row and the total, so the money lines up.
 // On a phone the net stays beside the name and the rest moves inside the row.
-const GRID = 'grid grid-cols-[1rem_minmax(0,1fr)_6rem] sm:grid-cols-[1rem_minmax(0,1fr)_6.5rem_6.5rem_6.5rem_3.5rem] gap-x-3 items-center'
+const GRID = 'grid grid-cols-[1rem_1rem_minmax(0,1fr)_5.5rem] sm:grid-cols-[1rem_1rem_minmax(0,1fr)_6.5rem_6.5rem_6.5rem_3.5rem] gap-x-3 items-center'
 const money = 'text-right tabular-nums text-sm'
 
-function Section({ title, hint, rows, totals }: { title: string; hint: string; rows: PnlCourse[]; totals: PnlTotals }) {
+/** Ticked is in the totals. A section with some of each shows a dash, and
+    clicking it counts them all. */
+function Tick({ on, some, label, onChange }: { on: boolean; some?: boolean; label: string; onChange: (on: boolean) => void }) {
+  return (
+    <input
+      type="checkbox" aria-label={label} title={on ? 'In the totals' : 'Left out of the totals'} checked={on}
+      ref={(el) => { if (el) el.indeterminate = Boolean(some) }}
+      onChange={(e) => onChange(e.target.checked)}
+      className="size-4 accent-pr-red cursor-pointer"
+    />
+  )
+}
+
+function Section({ title, hint, rows, filters, onSection, onCourse }: {
+  title: string; hint: string; rows: PnlCourse[]; filters: PnlFilters
+  onSection: (on: boolean) => void; onCourse: (c: PnlCourse, on: boolean) => void
+}) {
+  const counted = rows.filter((c) => isCounted(c, filters))
+  // Left out altogether, it still says what it comes to.
+  const totals: PnlTotals = totalsOf(counted.length > 0 ? counted : rows)
   return (
     <section className={`${panel} mb-6`}>
       <div className={panelHead}>
+        <Tick
+          label={`Count ${title}`} on={counted.length === rows.length} some={counted.length > 0 && counted.length < rows.length}
+          onChange={onSection}
+        />
         <h2 className={panelTitle}>{title}</h2>
         <InfoHint text={hint} />
-        <span className="text-xs text-zinc-500">{rows.length}</span>
+        <span className="text-xs text-zinc-500">{counted.length === rows.length ? rows.length : `${counted.length} of ${rows.length} counted`}</span>
       </div>
       <div className={`${GRID} px-4 py-2 text-[11px] uppercase tracking-widest text-zinc-500 border-b border-zinc-800`}>
-        <span /><span>Course</span>
+        <span /><span /><span>Course</span>
         <span className="hidden sm:block text-right">Revenue</span>
         <span className="hidden sm:block text-right">Costs</span>
         <span className="text-right">Net</span>
         <span className="hidden sm:block text-right">Margin</span>
       </div>
-      {rows.map((c) => <CourseRow key={c.id} c={c} />)}
-      <div className={`${GRID} px-4 py-3 bg-zinc-900/70 font-semibold`}>
-        <span /><span className="text-sm">Total</span>
+      {rows.map((c) => <CourseRow key={c.id} c={c} counted={isCounted(c, filters)} onCount={(on) => onCourse(c, on)} />)}
+      <div className={`${GRID} px-4 py-3 bg-zinc-900/70 font-semibold ${counted.length === 0 ? 'opacity-50' : ''}`}>
+        <span /><span /><span className="text-sm">{counted.length === 0 ? 'Not counted' : 'Total'}</span>
         <span className={`${money} hidden sm:block`}>{whole(totals.revenue)}</span>
         <span className={`${money} hidden sm:block`}>{whole(totals.costs)}</span>
         <span className={`${money} ${netColour(totals.net)}`}>{whole(totals.net)}</span>
@@ -245,15 +243,16 @@ function Section({ title, hint, rows, totals }: { title: string; hint: string; r
   )
 }
 
-function CourseRow({ c }: { c: PnlCourse }) {
+function CourseRow({ c, counted, onCount }: { c: PnlCourse; counted: boolean; onCount: (on: boolean) => void }) {
   const quoted = c.flags.some((f) => f.side === 'revenue' && f.amount)
   // Questions about a line sit on it. The rest are about lines that are not there.
-  const homed = new Set(c.groups.flatMap((g) => [g.flag, ...g.lines.filter((l) => l.amount !== 0).map((l) => l.flag)]))
+  const homed = new Set(c.groups.map((g) => g.flag))
   const loose = c.flags.filter((f) => f.side === 'cost' && !homed.has(f.key))
   const margin = c.revenue > 0 ? c.net / c.revenue : null
   return (
     <details className="group border-b border-zinc-800">
-      <summary className={`${GRID} px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-zinc-900`}>
+      <summary className={`${GRID} px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-zinc-900 ${counted ? '' : 'opacity-50'}`}>
+        <Tick label={`Count PR-${c.ref}`} on={counted} onChange={onCount} />
         <span className="text-zinc-600 text-xs transition-transform group-open:rotate-90">▶</span>
         <span className="min-w-0">
           <span className="flex items-center gap-2 min-w-0">
@@ -300,17 +299,13 @@ function CourseRow({ c }: { c: PnlCourse }) {
 }
 
 function Group({ g, c }: { g: PnlGroup; c: PnlCourse }) {
-  const open = (key?: string) => (key ? c.flags.find((f) => f.key === key) : undefined)
-  const own = open(g.flag)
+  const own = g.flag ? c.flags.find((f) => f.key === g.flag) : undefined
   return (
     <div>
       {own ? <FlagLine courseId={c.id} flag={own} amount={g.total} /> : <Line label={g.label} amount={g.total} />}
-      {g.lines.filter((l) => l.amount !== 0).map((l, i) => {
-        const flag = open(l.flag)
-        return flag
-          ? <div key={i} className="pl-3 py-1"><FlagLine courseId={c.id} flag={flag} amount={l.amount} /></div>
-          : <Line key={i} label={l.label} note={l.note} amount={l.amount} href={l.href} muted />
-      })}
+      {g.lines.filter((l) => l.amount !== 0).map((l, i) => (
+        <Line key={i} label={l.label} note={l.note} amount={l.amount} href={l.href} muted />
+      ))}
     </div>
   )
 }
@@ -329,7 +324,7 @@ function Line({ label, note, amount, strong, muted, colour, href }: {
   )
 }
 
-function Loose({ lines, counted }: { lines: LooseExpense[]; counted: boolean }) {
+function Loose({ lines, counted, onCount }: { lines: LooseExpense[]; counted: boolean; onCount: (on: boolean) => void }) {
   const sum = (ls: LooseExpense[]) => ls.reduce((s, l) => s + l.amount, 0)
   const parts = [
     { title: 'Names no course', lines: lines.filter((l) => !l.overhead) },
@@ -338,9 +333,11 @@ function Loose({ lines, counted }: { lines: LooseExpense[]; counted: boolean }) 
   return (
     <details className={`${panel} group`}>
       <summary className="px-4 py-3 bg-zinc-900/70 cursor-pointer list-none [&::-webkit-details-marker]:hidden flex items-center gap-3">
+        <Tick label="Count expenses on no course" on={counted} onChange={onCount} />
         <span className="text-zinc-600 text-xs transition-transform group-open:rotate-90">▶</span>
         <span className={panelTitle}>Expenses on no course</span>
-        <span className="text-xs text-zinc-500">{counted ? 'in the totals' : 'not in the totals'}</span>
+        <InfoHint text="Expenses not attached to a course, in the dates picked. They have no client, so the other filters do not narrow them." />
+        {!counted && <span className="text-xs text-zinc-500">not counted</span>}
         <span className="ml-auto text-sm tabular-nums">{whole(sum(lines))}</span>
       </summary>
       <div className="px-4 sm:pl-11 py-4 space-y-5">
