@@ -102,6 +102,12 @@ export function hasRun(c: { status: string; startsAt: string | null; endsAt: str
   return Boolean(end && end < today)
 }
 
+/** The status to show. The daily sweep moves a course on to completed the
+    morning after its last day; this says so without waiting for it. */
+export function statusNow(c: { status: string; startsAt: string | null; endsAt: string | null }, today: string): string {
+  return c.status === 'confirmed' && hasRun(c, today) ? 'completed' : c.status
+}
+
 /** What was billed, and whether one invoice seems to have been asked for
     twice. Two requests for the same amount against the same quote are a resend
     far more often than they are two invoices, so they count once and say so. */
@@ -167,18 +173,6 @@ export function missingCosts(input: {
     return !input.typed.some((t) => t.amount !== 0 && says(t.description))
       && !input.expenseCategories.some((c) => e.categories.includes(c))
   })
-}
-
-type Option = { title: string; chosen?: boolean; estimate_id?: string | null }
-
-/** The COAs behind what the client took from a quote that offered several.
-    Two options taken are two plans to pay for, not one. Options stored before
-    they carried an id are matched by name. Null when nothing was picked. */
-export function chosenCoas<T extends { id: string; title: string | null }>(options: Option[] | null, coas: T[]): T[] | null {
-  const picked = (options ?? []).filter((o) => o.chosen)
-  if (picked.length === 0) return null
-  const found = picked.map((o) => coas.find((c) => (o.estimate_id ? c.id === o.estimate_id : c.title === o.title)))
-  return found.every((c) => c !== undefined) ? found : null
 }
 
 /** Where a course's invoices have got to. A resend of the same invoice is the

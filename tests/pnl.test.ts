@@ -1,9 +1,10 @@
+import { chosenCoas, seedCoas } from '@/lib/billing-handoff'
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { canSeePnl } from '@/lib/pnl-access'
 import {
-  DEFAULT_FILTERS, billedTotal, chosenCoas, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, countCourse, countSection, gearCost, invoiceState, isCounted, pnlKind,
-  repeatedExpenses, settleFlags, totalsOf, type PnlCourse,
+  DEFAULT_FILTERS, billedTotal, filtersFromQuery, filtersToQuery, hasRun, matchesPnl, missingCosts, countCourse, countSection, gearCost, invoiceState, isCounted, pnlKind,
+  repeatedExpenses, settleFlags, statusNow, totalsOf, type PnlCourse,
 } from '@/lib/pnl'
 import { COURSE_STATUSES } from '@/lib/course-status'
 
@@ -87,6 +88,14 @@ describe('the numbers', () => {
     expect(totalsOf(course)).toMatchObject({ count: 1, costs: 400, net: 600 })
     expect(totalsOf(course, 100.5)).toMatchObject({ count: 1, revenue: 1000, costs: 500.5, net: 499.5 })
   })
+  it('calls a confirmed course completed once its last day has passed', () => {
+    const on = (status: string, startsAt: string | null, endsAt: string | null) => statusNow({ status, startsAt, endsAt }, '2026-12-30')
+    expect(on('confirmed', '2026-12-28', '2026-12-29')).toBe('completed')
+    expect(on('confirmed', '2026-12-28', '2026-12-30')).toBe('confirmed')
+    expect(on('confirmed', null, null)).toBe('confirmed')
+    expect(on('tentative', '2026-12-01', '2026-12-02')).toBe('tentative')
+    expect(on('cancelled', '2026-12-01', '2026-12-02')).toBe('cancelled')
+  })
   it('reads how far the invoices have got', () => {
     const r = (status: string, amount = 100, quote_number: string | null = 'PR-0001-Q1') => ({ status, amount, quote_number })
     expect(invoiceState([], false)).toBe('none')
@@ -105,6 +114,11 @@ describe('the numbers', () => {
     expect(chosenCoas([{ title: 'Swift water', chosen: true }, { title: 'Jackson', chosen: true }, { title: 'Tucson', chosen: false }], coas)?.map((c) => c.id)).toEqual(['c', 'a'])
     expect(chosenCoas([{ title: 'Renamed', chosen: true, estimate_id: 'b' }], coas)?.map((c) => c.id)).toEqual(['b'])
     expect(chosenCoas([{ title: 'Jackson', chosen: true }, { title: 'Gone', chosen: true }], coas)).toBeNull()
+    const both = [{ title: 'Swift water', chosen: true }, { title: 'Jackson', chosen: true }]
+    expect(seedCoas(coas, { estimate_id: null, options: both }, null).map((c) => c.id)).toEqual(['c', 'a'])
+    expect(seedCoas(coas, { estimate_id: 'b' }, null).map((c) => c.id)).toEqual(['b'])
+    expect(seedCoas(coas, null, null).map((c) => c.id)).toEqual(['a'])
+    expect(seedCoas([], null, null)).toEqual([])
   })
   it('counts gear at the client price only where our cost is unknown', () => {
     expect(gearCost({ clientTotal: 1000, costedRevenue: 0, cost: 0 })).toEqual({ known: 0, unknown: 1000 })

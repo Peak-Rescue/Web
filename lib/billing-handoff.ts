@@ -4,7 +4,7 @@ import { round2 } from '@/lib/expenses'
 import { billTo, parseContacts } from '@/lib/contacts'
 import { courseShortName } from '@/lib/courses'
 import { describeForBiller, numberSoFar, type ChainLink, type InvoiceRequest, type InvoiceStatus } from '@/lib/billing'
-import { quoteNumber, type QuoteBillTo } from '@/lib/quotes'
+import { quoteNumber, type QuoteBillTo, type QuoteOption } from '@/lib/quotes'
 
 // The handoff to Harken, worked out once.
 //
@@ -141,6 +141,33 @@ export function pickSeedCoa<T extends { id: string | null }>(
   if (live.length === 0) return null
   const named = (id: string | null | undefined) => (id ? live.find((e) => e.id === id) : undefined)
   return named(billableEstimateId) ?? named(latestQuoteEstimateId) ?? live[0]
+}
+
+/** The COAs behind what the client took from a quote that offered several.
+    Two options taken are two plans to pay for, not one. Options stored before
+    they carried an id are matched by name. Null when nothing was picked, or
+    when one of them has no COA any more. */
+export function chosenCoas<T extends { id: string | null; title: string | null }>(
+  options: Pick<QuoteOption, 'title' | 'chosen' | 'estimate_id'>[] | null | undefined,
+  coas: T[]
+): T[] | null {
+  const picked = (options ?? []).filter((o) => o.chosen)
+  if (picked.length === 0) return null
+  const found = picked.map((o) => coas.find((c) => (o.estimate_id ? c.id === o.estimate_id : c.title === o.title)))
+  return found.every((c) => c !== undefined) ? found : null
+}
+
+/** Every COA a course's costs start from: the ones behind the options taken,
+    else the single one `pickSeedCoa` lands on. */
+export function seedCoas<T extends { id: string | null; title: string | null }>(
+  liveCoas: T[],
+  billable: { estimate_id?: string | null; options?: Pick<QuoteOption, 'title' | 'chosen' | 'estimate_id'>[] | null } | null | undefined,
+  latestQuoteEstimateId: string | null | undefined
+): T[] {
+  const taken = chosenCoas(billable?.options, liveCoas)
+  if (taken) return taken
+  const one = pickSeedCoa(liveCoas, billable?.estimate_id, latestQuoteEstimateId)
+  return one ? [one] : []
 }
 
 /** Everything `BillingSection` needs, in the shape it takes it. */

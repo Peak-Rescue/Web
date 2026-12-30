@@ -290,7 +290,7 @@ export default async function StaffingInvitePage({
               )}
             </div>
           )}
-          {!cancelled && inst.status !== 'confirmed' && (
+          {!cancelled && !['confirmed', 'completed'].includes(inst.status) && (
             <p className="text-xs text-yellow-300/80 pt-1">
               This course isn&apos;t confirmed yet — dates and details may still shift.
             </p>

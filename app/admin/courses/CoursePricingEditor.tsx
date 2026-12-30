@@ -5,7 +5,7 @@ import { courseShortName, courseDayCounts, courseScopeBullets, isJob } from '@/l
 import { coaPrice, guessSeedQty, wantsSeedLine, seedsNothing, coaSpan, coaHasOwnSpan, DEFAULT_MARGIN } from '@/lib/estimates'
 import { type OptionRelation } from '@/lib/quotes'
 import { describeForBiller, numberSoFar } from '@/lib/billing'
-import { billableQuoteOptions, billingState, pickBillableQuote, pickSeedCoa } from '@/lib/billing-handoff'
+import { billableQuoteOptions, billingState, pickBillableQuote, pickSeedCoa, seedCoas } from '@/lib/billing-handoff'
 import { QUOTE_ROW_COLUMNS } from '@/lib/quotes'
 import { primaryContactEmail, ccEmailOptions, billTo, type CoursePOC } from '@/lib/contacts'
 import EstimatePanel, { type PricingRate } from '@/components/EstimatePanel'
@@ -410,10 +410,13 @@ export default async function CoursePricingEditor({
     (pricingRateRows ?? []).filter((r) => r.own_time).map((r) => r.id as string)
   )
 
+  // A client who took two options is owed both courses, so the costs start from
+  // both COAs. The price above needs no such care: the quote already totals it.
+  const actualsCoas = seedCoas(estimatePanels, suggested, quotes[0]?.estimate_id)
   const actualsSeed =
-    seedCoa && !actuals.seededAt && actuals.payLines.length === 0 && actuals.costLines.length === 0
+    actualsCoas.length > 0 && !actuals.seededAt && actuals.payLines.length === 0 && actuals.costLines.length === 0
       ? {
-          from: seedCoa.title,
+          from: actualsCoas.map((e) => e.title).join(' and '),
           // Pay is seeded only when every person staffed has an hourly. A
           // plan missing somebody's field days would be written in as though
           // it were the answer, and the panel would then hide the box that
@@ -421,7 +424,7 @@ export default async function CoursePricingEditor({
           // over on screen instead.
           pay: plan && plan.missingRates.length === 0 ? plan.lines : [],
           costs: estimateCostSeed(
-            seedCoa.items.map((i) => ({ label: i.label, qty: i.qty, rate: i.rate, rate_id: i.rate_id })),
+            actualsCoas.flatMap((e) => e.items).map((i) => ({ label: i.label, qty: i.qty, rate: i.rate, rate_id: i.rate_id })),
             actuals.accounts,
             ownTimeRateIds
           ),

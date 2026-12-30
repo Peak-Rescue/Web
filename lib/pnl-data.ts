@@ -10,12 +10,12 @@ import {
   rollUpActuals, expenseLineLabel, payLineName, DEFAULT_PAYROLL_LOAD,
   type ActualExpenseLine, type CostAccount, type PayLine, type TypedCostLine,
 } from '@/lib/actuals'
-import { pickBillableQuote, pickSeedCoa } from '@/lib/billing-handoff'
+import { pickBillableQuote, seedCoas } from '@/lib/billing-handoff'
 import { courseShortName, dayShift } from '@/lib/courses'
 import { fmtMoney, round2 } from '@/lib/expenses'
 import { orderProfit, orderTotal } from '@/lib/gear-orders'
 import {
-  billedTotal, chosenCoas, gearCost, hasRun, invoiceState, missingCosts, pnlKind, repeatedExpenses, settleFlags,
+  billedTotal, gearCost, hasRun, invoiceState, missingCosts, pnlKind, repeatedExpenses, settleFlags, statusNow,
   type PnlCourse, type PnlFlag, type PnlGroup, type PnlLine,
 } from '@/lib/pnl'
 
@@ -263,8 +263,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
           title: str(e.title),
           items: ((e.estimate_items ?? []) as Row[]).map((i) => ({ label: i.label as string, amount: round2((num(i.qty) ?? 0) * Number(i.rate)) })),
         }))
-      const coa = (chosenCoas(quote?.options ?? null, coas) ?? [pickSeedCoa(coas, quote?.estimate_id, quoteRows[0]?.estimate_id)])
-        .flatMap((e) => e?.items ?? [])
+      const coa = seedCoas(coas, quote, quoteRows[0]?.estimate_id).flatMap((e) => e.items)
       // A quote of several options has no total until one is picked.
       const unpicked = quote ? undefined : quoteRows.find((q) =>
         !q.archived_at && !['declined', 'expired'].includes(q.status) && q.options?.length && !q.options.some((o) => o.chosen))
@@ -407,7 +406,7 @@ export async function loadPnl(admin: Admin, today: string): Promise<{ courses: P
         id, ref: c.ref_number as number,
         name: courseShortName(c.course_type as string, str(c.custom_title)),
         client: str(c.client_name)?.trim() || null,
-        sector, kind, ...when,
+        sector, kind, ...when, status: statusNow(when, today),
         invoice: asks ? invoiceState(asked, entered > 0) : null,
         revenue, revenueFrom: kind === 'internal' && revenue === 0 ? 'Internal' : quoted ? `Quote ${quote?.quote_seq}, not invoiced` : actualFrom,
         costs,
