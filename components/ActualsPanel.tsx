@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { roleLabel } from '@/lib/staffing-roles'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -115,13 +115,12 @@ export default function ActualsPanel({
   travelDates: string[]
   /** The estimate, ready to be written in as the starting point — present
       only on a course that has a COA and has never been seeded or typed in.
-      Written on open rather than offered behind a button: what the COA lists
-      is what the course is about to spend money on, so the reconciliation
-      begins as a list to correct rather than a blank one to remember. */
+      Shown, and written only when somebody says so. It used to go in on open,
+      which put guesses in the books because a fold was clicked. */
   seed: {
     /** Which COA it came from, so the note can say so. */
     from: string
-    pay: { profile_id?: string | null; description: string; amount: number; hours?: number | null; hourly_rate?: number | null }[]
+    pay: { instructor_id?: string | null; profile_id?: string | null; description: string; amount: number; hours?: number | null; hourly_rate?: number | null }[]
     costs: { account_id: string | null; description: string; amount: number }[]
   } | null
   /** What the page already knows we billed, offered as a starting point and
@@ -274,47 +273,42 @@ export default function ActualsPanel({
   // still in flight would see the id state had before it landed.
   const ids = useRef(new Map<string, string>())
 
-  // ── The estimate, written in as the starting point ────────────────────────
+  // ── The estimate, offered as the starting point ───────────────────────────
   //
-  // On open rather than behind a button: the COA is a list of what this
-  // course is about to spend money on, and beginning the reconciliation from
-  // an empty screen meant retyping it from memory. The lines arrive as
-  // ordinary rows — correct them, delete the ones that never happened.
-  //
-  // Once, ever. The ref stops React's second run in development and a fold
-  // reopened in this session; the check that actually counts is the server's,
-  // which claims the seed with one conditional update, so a second tab open
-  // on the same course comes back empty-handed rather than doubling the list.
-  const seeding = useRef(false)
+  // The COA saves retyping the list, but its numbers are guesses, so they are
+  // shown first and entered only on a click. Once, ever: the server claims the
+  // seed with one conditional update, so a second tab cannot double the list.
   const [seededFrom, setSeededFrom] = useState<string | null>(null)
-  useEffect(() => {
-    if (!seed || seeding.current) return
-    if (!pay.every(payIsBlank) || !costs.every(costIsBlank)) return
-    seeding.current = true
-    void (async () => {
-      try {
-        const made = await seedActualsFromEstimate(instanceId, { pay: seed.pay, costs: seed.costs })
-        // Nothing to say when nothing was written — a course whose whole
-        // estimate is travel has no seedable cost at all, and a note about
-        // lines that are not there would send somebody looking for them.
-        if (!made || (made.pay.length === 0 && made.costs.length === 0)) return
-        setPay((rows) => [
-          ...rows.filter((r) => !payIsBlank(r)),
-          ...made.pay.map((l) => ({ ...l, key: l.id })),
-        ])
-        setCosts((rows) => [
-          ...rows.filter((r) => !costIsBlank(r)),
-          ...made.costs.map((l) => ({ key: l.id, id: l.id, account_id: l.account_id, description: l.description, amount: l.amount })),
-        ])
-        setSeededFrom(seed.from)
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Could not start this from the estimate')
+  const [seeding, setSeeding] = useState(false)
+  const offered =
+    seed && !seededFrom && seed.pay.length + seed.costs.length > 0 && pay.every(payIsBlank) && costs.every(costIsBlank)
+      ? seed
+      : null
+  async function enterSeed() {
+    if (!offered || seeding) return
+    setSeeding(true)
+    setError(null)
+    try {
+      const made = await seedActualsFromEstimate(instanceId, { pay: offered.pay, costs: offered.costs })
+      if (!made) {
+        setError('These actuals were already started somewhere else. Reload the page to see them')
+        return
       }
-    })()
-    // Mount only: the seed is a starting point, not something that follows
-    // the estimate as it changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+      setPay((rows) => [
+        ...rows.filter((r) => !payIsBlank(r)),
+        ...made.pay.map((l) => ({ ...l, key: l.id })),
+      ])
+      setCosts((rows) => [
+        ...rows.filter((r) => !costIsBlank(r)),
+        ...made.costs.map((l) => ({ key: l.id, id: l.id, account_id: l.account_id, description: l.description, amount: l.amount })),
+      ])
+      setSeededFrom(offered.from)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start this from the estimate')
+    } finally {
+      setSeeding(false)
+    }
+  }
 
   // One debounce per thing being edited, keyed so typing in two rows does not
   // make one cancel the other's save — and one queue per key behind it, so a
@@ -623,6 +617,30 @@ export default function ActualsPanel({
     <div className="space-y-6">
       {error && (
         <p className="text-xs text-pr-red-light">{error} — the last change may not have been kept.</p>
+      )}
+
+      {offered && (
+        <div className="border border-zinc-800 rounded px-3 py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-2">
+            <h4 className="text-sm text-zinc-200">Planned costs, not entered</h4>
+            <InfoHint text={`Pay at each person's own rate, and the costs in ${offered.from}. Nothing counts as an actual until you enter it. To start from scratch instead, just add your own lines below.`} />
+            <button type="button" disabled={seeding} onClick={() => void enterSeed()} className={`${btn.agree} ml-auto`}>
+              {seeding ? 'Entering…' : 'Enter these as actuals'}
+            </button>
+          </div>
+          {[
+            ...offered.pay.map((l) => ({
+              label: [l.instructor_id ? loaded.peopleById[l.instructor_id] : null, l.description].filter(Boolean).join(', '),
+              amount: l.amount,
+            })),
+            ...offered.costs.map((l) => ({ label: l.description, amount: l.amount })),
+          ].map((l, i) => (
+            <div key={i} className="flex justify-between gap-4 py-0.5 text-xs text-zinc-500">
+              <span className="min-w-0">{l.label}</span>
+              <span className="tabular-nums shrink-0">{fmtMoney(l.amount)}</span>
+            </div>
+          ))}
+        </div>
       )}
 
       {/* Said once, on the screen it just filled in. Every number below came

@@ -335,9 +335,9 @@ export default async function CoursePricingEditor({
   // ── What the actuals start as ─────────────────────────────────────────────
   //
   // An empty actuals list meant retyping the COA from memory, two folds up
-  // the page. So the first time anybody opens the section on a course that
-  // has a COA, its lines are written in as costs and the pay suggestion
-  // beside them — a guess to correct, every row deletable. Not the whole COA:
+  // the page. So a course that has a COA is offered its lines as costs, and the
+  // pay suggestion beside them, to be entered on a click and never by opening
+  // the section. Not the whole COA:
   // estimateCostSeed leaves out our own time and everything an expense report
   // is going to bring in by itself, which is the difference between a starting
   // point and a double count. The panel does the writing (and the seeding only

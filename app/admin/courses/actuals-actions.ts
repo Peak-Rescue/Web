@@ -306,9 +306,8 @@ export async function savePersonPayTerms(
 
 /** Writes the estimate in as the actuals' starting point: its lines as costs
     at cost, and the pay suggestion beside them at the rates we actually pay.
-    Called by the panel the first time anybody opens the actuals on a course
-    that has a COA, so the reconciliation starts from the list somebody
-    already typed upstairs instead of from an empty screen.
+    Called when somebody looks at that list in the panel and enters it, never
+    by opening the page: these are guesses until a person says otherwise.
 
     Seeded once, whatever happens next. The stamp goes on even when there was
     nothing to write, because the point of it is not "lines exist" — it is
